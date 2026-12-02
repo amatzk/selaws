@@ -13,7 +13,13 @@ export type None = Readonly<{
   some: false;
 }>;
 
-/** Explicit presence or absence. */
+/**
+ * Explicit presence or reasonless absence.
+ *
+ * Use `Result` or a domain `Variant` when absence needs a reason.
+ * `some(undefined)` is still `Some`; use `fromUndefined`/`fromNullable` to map
+ * JS sentinels to `None`.
+ */
 export type Option<T> = Some<T> | None;
 
 /** Extracts the present value type from an Option union. */
@@ -112,9 +118,10 @@ export const unwrapOrElse = <T, U>(option: Option<T>, fallback: () => U): T | U 
   option.some ? option.value : fallback();
 
 /**
- * Combines already-materialized Options.
+ * Combines a readonly tuple or array of already-materialized Options.
  *
- * All Some values produce a position-preserving tuple; any None produces None.
+ * Pass an array literal or a `readonly` array (no extra properties). All Some
+ * values produce a position-preserving tuple; any None produces None.
  */
 export const all = <const O extends readonly Option<unknown>[]>(
   options: O & PositionArrayInput<O>,

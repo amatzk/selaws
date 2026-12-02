@@ -5,6 +5,22 @@ examples, see [GUIDE.md](./GUIDE.md). Normative behavior is defined in
 [SEMANTICS.md](./SEMANTICS.md) and the owner/shared laws under
 [docs/laws](./laws/).
 
+## Compile-time diagnostics
+
+An argument that violates an operation's static contract is rejected by the
+type of its parameter. The compiler reports that parameter as
+`... & SelawsTypeError<"...">`, and the message names the violated rule (for
+example a mutable array, an open-length array, a duplicate member, or a token
+that is not a single `unique symbol`). `SelawsTypeError` is an internal
+marker that cannot be imported or constructed, and its message wording is not a
+stable API.
+
+An argument typed `any` is rejected rather than accepted at the identity and
+evidence factories, `Vocabulary.define`, `Protocol.define`, `Variant.define`,
+`Variant.shared`, `Variant.structural`, `VariantFamily.match` handlers,
+`Validation.struct`, and the `all` collectors; the compiler reports it as
+`never`.
+
 ## Root: `selaws`
 
 The root exposes owner facades and principal carrier types so mixed-owner

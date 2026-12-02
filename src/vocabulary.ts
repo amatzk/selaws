@@ -1,3 +1,4 @@
+import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
 import {
   type IsUnion,
   isScalar,
@@ -40,17 +41,19 @@ type DuplicateMember<
 }[number];
 
 type ExactMembers<Members extends readonly Scalar[]> =
-  true extends IsUnion<Members>
+  IsAny<Members> extends true
     ? never
-    : Members extends unknown[]
-      ? never
-      : number extends Members["length"]
-        ? never
-        : [InvalidMember<Members>] extends [never]
-          ? [DuplicateMember<Members>] extends [never]
-            ? unknown
-            : never
-          : never;
+    : true extends IsUnion<Members>
+      ? SelawsTypeError<"Vocabulary.define() requires a single exact tuple, not a union of arrays.">
+      : Members extends unknown[]
+        ? SelawsTypeError<"Vocabulary.define() requires a readonly tuple (pass an array literal or use 'as const').">
+        : number extends Members["length"]
+          ? SelawsTypeError<"Vocabulary.define() requires a finite tuple, not an open-length array.">
+          : [InvalidMember<Members>] extends [never]
+            ? [DuplicateMember<Members>] extends [never]
+              ? unknown
+              : SelawsTypeError<"Vocabulary.define() members must be unique under SameValueZero (e.g. 0 and -0 collide).">
+            : SelawsTypeError<"Vocabulary.define() members must be single raw literal strings, numbers, bigints, or booleans (no unions, symbols, enums, or branded scalars).">;
 
 /** One finite scalar vocabulary, independent of nominal identity or a relation. */
 export interface Vocabulary<Members extends readonly Scalar[]> {
@@ -62,9 +65,19 @@ export interface Vocabulary<Members extends readonly Scalar[]> {
 }
 
 /**
- * Snapshots a finite tuple of distinct scalar values.
- * Duplicate values are a declaration error, rejected by the type of a typed
- * declaration and at runtime. Membership uses SameValueZero.
+ * Snapshots a finite readonly tuple of distinct raw literal scalars (`string`,
+ * `number`, `bigint`, or `boolean`) into frozen `values` and a SameValueZero
+ * type guard `has`.
+ *
+ * Duplicate values (including `0` and `-0`) are rejected both statically and
+ * at runtime. Pass an array literal or a `readonly` tuple (`as const`).
+ *
+ * @example
+ * ```ts
+ * const Status = Vocabulary.define(["open", "closed"]);
+ * type Status = (typeof Status.values)[number];
+ * const status: Status | undefined = Status.has(raw) ? raw : undefined;
+ * ```
  */
 export const define = <const Members extends readonly Scalar[]>(
   members: Members & ExactMembers<Members>,

@@ -91,9 +91,10 @@ export const unwrapOrElse = <T, E, U>(
 ): T | U => (result.ok ? result.value : fallback(result.error));
 
 /**
- * Combines already-materialized Results in input order.
+ * Combines a readonly tuple or array of already-materialized Results in input order.
  *
- * The first Err is returned; complete success preserves tuple positions.
+ * Pass an array literal or a `readonly` array (no extra properties). The first
+ * Err is returned; complete success preserves tuple positions.
  */
 export const all = <const R extends readonly Result<unknown, unknown>[]>(
   results: R & PositionArrayInput<R>,

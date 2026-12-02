@@ -133,6 +133,116 @@ try {
     }),
   );
 
+  // A rejected declaration must name its violated contract in the compiler
+  // output, and an any argument must stay rejected, on every supported compiler.
+  const diagnosticPrelude = [
+    'import { defineFact, evidence } from "selaws/evidence";',
+    'import { defineIdentity, identity } from "selaws/identity";',
+    'import { Option } from "selaws/option";',
+    'import { Protocol } from "selaws/protocol";',
+    'import { Result } from "selaws/result";',
+    'import { Validation } from "selaws/validation";',
+    'import { Variant } from "selaws/variant";',
+    'import { Vocabulary } from "selaws/vocabulary";',
+    "declare const anyValue: any;",
+    "declare const broadSymbol: symbol;",
+    'const familyKey: unique symbol = Symbol("Family");',
+    'const Family = Variant.define(familyKey, [["a", Variant.unit], ["b", Variant.payload<number>()]]);',
+    "declare const member: Variant.Value<typeof Family>;",
+    'const valid = Validation.valid("x");',
+    "const mutableOptions = [Option.some(1)];",
+    'const mutableTriples: ["a", "go", "b"][] = [["a", "go", "b"]];',
+    'const broadMembers: string[] = ["a"];',
+  ];
+  const rejectsAny = "parameter of type 'never'";
+  const diagnosticCases = [
+    [
+      'identity.string("UserId")',
+      "Local identity requires a single unique symbol token",
+    ],
+    [
+      "identity.shared.string(broadSymbol)",
+      "Shared identity requires a single literal string contract",
+    ],
+    [
+      'evidence.string("NonEmpty", () => true)',
+      "Local evidence requires a single unique symbol token",
+    ],
+    [
+      "evidence.shared.string(broadSymbol, () => true)",
+      "Shared evidence requires a single literal string contract",
+    ],
+    [
+      'Variant.define("Family", [["a", Variant.unit]])',
+      "Variant.define() requires a single unique symbol token",
+    ],
+    [
+      'Variant.shared(broadSymbol, [["a", Variant.unit]])',
+      "Variant.shared() requires a single literal string contract",
+    ],
+    [
+      "Variant.structural({ a: Variant.unit })",
+      "Variant declarations require a finite readonly tuple",
+    ],
+    [
+      'Variant.structural([["a", Variant.unit], ["a", Variant.unit]])',
+      "Variant case names must be unique",
+    ],
+    [
+      "Family.match(member, { a: () => 1, b: () => 2, c: () => 3 })",
+      "Variant.match() handlers must have exactly the declared case keys",
+    ],
+    ['Vocabulary.define(["a", "a"])', "Vocabulary.define() members must be unique"],
+    [
+      "Vocabulary.define(broadMembers)",
+      "Vocabulary.define() requires a readonly tuple",
+    ],
+    [
+      "Protocol.define(mutableTriples)",
+      "Protocol.define() requires a readonly outer tuple",
+    ],
+    [
+      "Validation.struct({ a: valid })",
+      "Validation.struct() expects a finite readonly tuple",
+    ],
+    [
+      'Validation.struct([["a", valid], ["a", valid]])',
+      "Validation.struct() keys must be unique",
+    ],
+    ["Option.all(mutableOptions)", "all() requires a readonly array or tuple"],
+    [
+      "Result.attempt(async () => 1, (cause) => cause)",
+      "Result.attempt() expects a synchronous thunk",
+    ],
+    ["identity.string(anyValue)", rejectsAny],
+    ["identity.shared.string(anyValue)", rejectsAny],
+    ["defineIdentity<string>()(anyValue, (mint) => mint)", rejectsAny],
+    ["evidence.string(anyValue, () => true)", rejectsAny],
+    ["evidence.shared.string(anyValue, () => true)", rejectsAny],
+    ["defineFact<string>()(anyValue, (establish) => establish)", rejectsAny],
+    ['Variant.define(anyValue, [["a", Variant.unit]])', rejectsAny],
+    ['Variant.shared(anyValue, [["a", Variant.unit]])', rejectsAny],
+    ["Variant.structural(anyValue)", rejectsAny],
+    ["Family.match(member, anyValue)", rejectsAny],
+    ["Vocabulary.define(anyValue)", rejectsAny],
+    ["Protocol.define(anyValue)", rejectsAny],
+    ["Validation.struct(anyValue)", rejectsAny],
+    ["Option.all(anyValue)", rejectsAny],
+    ["Validation.all(anyValue)", rejectsAny],
+    ["Result.all(anyValue)", rejectsAny],
+  ];
+  writeFileSync(
+    join(consumer, "diagnostics.ts"),
+    `${[
+      ...diagnosticPrelude,
+      ...diagnosticCases.map(([code], index) => `export const case${index} = ${code};`),
+    ].join("\n")}\n`,
+  );
+  writeFileSync(
+    join(consumer, "tsconfig.diagnostics.json"),
+    JSON.stringify({ extends: "./tsconfig.json", include: ["diagnostics.ts"] }),
+  );
+
   // Type checking an installed consumer without emit does not establish that its
   // public contracts can themselves be published and consumed through .d.ts.
   writeFileSync(
@@ -1817,6 +1927,46 @@ for (const internalSpecifier of [
         exact,
       ]);
     }
+
+    const diagnostics = spawnSync(
+      "pnpm",
+      [
+        `--package=typescript@${version}`,
+        "dlx",
+        "tsc",
+        "-p",
+        "tsconfig.diagnostics.json",
+        "--pretty",
+        "false",
+      ],
+      { cwd: consumer, encoding: "utf8", stdio: "pipe" },
+    );
+    const diagnosticsByLine = new Map();
+    let currentLine;
+    for (const line of diagnostics.stdout.split("\n")) {
+      const located = /^diagnostics\.ts\((\d+),\d+\): /u.exec(line);
+      if (located) {
+        currentLine = Number(located[1]);
+      }
+      if (currentLine !== undefined) {
+        diagnosticsByLine.set(
+          currentLine,
+          `${diagnosticsByLine.get(currentLine) ?? ""}${line}\n`,
+        );
+      }
+    }
+    assert.deepEqual(
+      [...diagnosticsByLine.keys()].sort((left, right) => left - right),
+      diagnosticCases.map((_, index) => diagnosticPrelude.length + index + 1),
+      `TypeScript ${version} must reject exactly the diagnostic cases\n${diagnostics.stdout}${diagnostics.stderr}`,
+    );
+    diagnosticCases.forEach(([code, expected], index) => {
+      const reported = diagnosticsByLine.get(diagnosticPrelude.length + index + 1);
+      assert.ok(
+        reported.includes(expected),
+        `TypeScript ${version}: ${code} must report ${expected}\n${reported}`,
+      );
+    });
 
     for (const owner of scaleOwners) {
       run(

@@ -1,3 +1,4 @@
+import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
 import {
   isBigint,
   isBoolean,
@@ -31,14 +32,33 @@ type IdentityKey<Id extends symbol> = [Id] extends [never]
     ? { readonly [Key in Id]: IdentityMarker }
     : never;
 
+type LocalIdentityToken<Key extends symbol> =
+  IsAny<Key> extends true
+    ? never
+    : [Key] extends [SingleSymbol<Key>]
+      ? unknown
+      : SelawsTypeError<"Local identity requires a single unique symbol token. Use identity.shared.* for string contracts.">;
+
+type SharedIdentityContract<Name extends string> =
+  IsAny<Name> extends true
+    ? never
+    : [Name] extends [SingleName<Name>]
+      ? unknown
+      : SelawsTypeError<"Shared identity requires a single literal string contract (e.g. 'domain/UserId@1'). Use identity.* for symbol tokens.">;
+
 type Mint<T extends Scalar, Id extends symbol> = <Value extends T>(
   value: Value,
 ) => Identity<Value, Id>;
 
-/** Defines an owner-scoped formation boundary for one nominal identity. */
+/**
+ * Defines an owner-scoped formation boundary for one nominal identity.
+ *
+ * Supplies a private `mint` function to `build` so the declaring module can
+ * expose custom parsing/normalization instead of a raw scalar factory.
+ */
 export function defineIdentity<T extends Scalar>() {
   return function define<const Id extends symbol, Api>(
-    token: Id & SingleSymbol<Id>,
+    token: Id & LocalIdentityToken<Id>,
     build: (mint: Mint<T, Id>) => Api,
   ): Api {
     if (typeof token !== "symbol") {
@@ -114,21 +134,38 @@ export interface SharedCheckedIdentity<T extends Scalar, Name extends string> {
 }
 
 interface LocalIdentityFactory<T extends Scalar> {
-  <const Key extends symbol>(key: Key & SingleSymbol<Key>): LocalOpenIdentity<T, Key>;
-
+  /**
+   * Declares an open local identity owned by a caller `unique symbol`.
+   * Returns the original primitive unchanged; `unknown` inputs check scalar kind.
+   */
   <const Key extends symbol>(
-    key: Key & SingleSymbol<Key>,
+    key: Key & LocalIdentityToken<Key>,
+  ): LocalOpenIdentity<T, Key>;
+
+  /**
+   * Declares a checked local identity owned by a caller `unique symbol`.
+   * Returns the original primitive when `predicate` passes, or `undefined`.
+   */
+  <const Key extends symbol>(
+    key: Key & LocalIdentityToken<Key>,
     predicate: Predicate<T>,
   ): LocalCheckedIdentity<T, Key>;
 }
 
 interface SharedIdentityFactory<T extends Scalar> {
+  /**
+   * Declares an open shared identity using a literal string interoperability contract.
+   * Use only when independent packages intentionally share structural identity.
+   */
   <const Name extends string>(
-    contract: Name & SingleName<Name>,
+    contract: Name & SharedIdentityContract<Name>,
   ): SharedOpenIdentity<T, Name>;
 
+  /**
+   * Declares a checked shared identity using a literal string contract and predicate.
+   */
   <const Name extends string>(
-    contract: Name & SingleName<Name>,
+    contract: Name & SharedIdentityContract<Name>,
     predicate: Predicate<T>,
   ): SharedCheckedIdentity<T, Name>;
 }
@@ -196,8 +233,16 @@ const shared: SharedIdentityFacade = Object.freeze({
 /**
  * Scalar identity formation.
  *
- * Local factories use caller-owned symbol tokens. Shared factories require an
- * explicit string interoperability contract.
+ * Local factories (`identity.string`, etc.) require a caller-owned `unique symbol`
+ * token; use `identity.shared.*` for explicit cross-package string contracts.
+ * Formation returns the original primitive without wrapper objects.
+ *
+ * @example
+ * ```ts
+ * const userIdKey: unique symbol = Symbol("UserId");
+ * const UserId = identity.string(userIdKey);
+ * type UserId = identity.Value<typeof UserId>;
+ * ```
  */
 export const identity: IdentityFacade = Object.freeze({
   bigint: localIdentityFactory(isBigint),

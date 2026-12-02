@@ -1,3 +1,4 @@
+import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
 import {
   isBigint,
   isBoolean,
@@ -31,14 +32,33 @@ type EvidenceKey<Fact extends symbol> = [Fact] extends [never]
     ? { readonly [Key in Fact]: EvidenceMarker }
     : never;
 
+type LocalEvidenceToken<Key extends symbol> =
+  IsAny<Key> extends true
+    ? never
+    : [Key] extends [SingleSymbol<Key>]
+      ? unknown
+      : SelawsTypeError<"Local evidence requires a single unique symbol token. Use evidence.shared.* for string contracts.">;
+
+type SharedEvidenceContract<Name extends string> =
+  IsAny<Name> extends true
+    ? never
+    : [Name] extends [SingleName<Name>]
+      ? unknown
+      : SelawsTypeError<"Shared evidence requires a single literal string contract (e.g. 'domain/NonEmpty@1'). Use evidence.* for symbol tokens.">;
+
 type Establish<T extends Scalar, Fact extends symbol> = <Value extends T>(
   value: Value,
 ) => Evidence<Value, Fact>;
 
-/** Defines an owner-scoped formation boundary for one stable fact. */
+/**
+ * Defines an owner-scoped formation boundary for one stable scalar fact.
+ *
+ * Supplies a private `establish` function to `build` while preserving any
+ * existing Identity or Evidence on the same scalar.
+ */
 export function defineFact<T extends Scalar>() {
   return function define<const Fact extends symbol, Api>(
-    token: Fact & SingleSymbol<Fact>,
+    token: Fact & LocalEvidenceToken<Fact>,
     build: (establish: Establish<T, Fact>) => Api,
   ): Api {
     if (typeof token !== "symbol") {
@@ -101,13 +121,20 @@ export interface SharedFact<T extends Scalar, Name extends string> {
   (value: unknown): SharedEvidence<T, Name> | undefined;
 }
 
+/**
+ * Declares a local scalar fact owned by a caller `unique symbol` and predicate.
+ * Preserves existing Identity/Evidence on the checked scalar; returns `undefined` on failure.
+ */
 type LocalFactFactory<T extends Scalar> = <const Key extends symbol>(
-  key: Key & SingleSymbol<Key>,
+  key: Key & LocalEvidenceToken<Key>,
   predicate: Predicate<T>,
 ) => LocalFact<T, Key>;
 
+/**
+ * Declares a shared scalar fact using a literal string interoperability contract and predicate.
+ */
 type SharedFactFactory<T extends Scalar> = <const Name extends string>(
-  contract: Name & SingleName<Name>,
+  contract: Name & SharedEvidenceContract<Name>,
   predicate: Predicate<T>,
 ) => SharedFact<T, Name>;
 
@@ -172,8 +199,17 @@ const shared: SharedEvidenceFacade = Object.freeze({
 /**
  * Stable scalar facts.
  *
- * Local factories use caller-owned symbol tokens. Shared factories require an
- * explicit string interoperability contract.
+ * Local factories require a caller-owned `unique symbol` token and predicate;
+ * use `evidence.shared.*` for explicit cross-package string contracts.
+ * Establishing a fact preserves existing Identity/Evidence on the same scalar,
+ * while transformations producing a new scalar must re-establish facts.
+ *
+ * @example
+ * ```ts
+ * const nonEmptyKey: unique symbol = Symbol("NonEmpty");
+ * const NonEmpty = evidence.string(nonEmptyKey, (s) => s.length > 0);
+ * type NonEmptyString = evidence.Proven<typeof NonEmpty, string>;
+ * ```
  */
 export const evidence: EvidenceFacade = Object.freeze({
   bigint: localFactFactory(isBigint),

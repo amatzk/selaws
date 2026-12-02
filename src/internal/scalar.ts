@@ -9,6 +9,8 @@ export type IsUnion<T, Whole = T> = T extends Whole
     : true
   : never;
 
+export type IsMutableArray<Value> = Value extends unknown[] ? true : false;
+
 // A raw literal must not carry a distinct nominal enum type. In particular,
 // separate enum members with equal runtime values can be disjoint in TypeScript.
 type Same<A, B> =

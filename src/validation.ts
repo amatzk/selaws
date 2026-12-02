@@ -1,7 +1,8 @@
 import type { CallbackResult } from "./internal/callback.js";
+import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
 import { ownMatchHandler } from "./internal/match.js";
 import type { PositionArrayInput } from "./internal/position-array.js";
-import type { SingleName } from "./internal/scalar.js";
+import type { IsMutableArray, IsUnion, SingleName } from "./internal/scalar.js";
 import type { Option } from "./option.js";
 import type { Result } from "./result/index.js";
 
@@ -38,12 +39,6 @@ type ValidationStructEntry = readonly [
   key: ValidationStructKey,
   validation: Validation<unknown, unknown>,
 ];
-
-type IsUnion<T, Whole = T> = T extends Whole
-  ? [Whole] extends [T]
-    ? false
-    : true
-  : never;
 
 type StructKey<Entry> = Entry extends readonly [
   infer Key extends ValidationStructKey,
@@ -185,22 +180,22 @@ type DuplicateStructKey<
                         >
   : DuplicateStructKeyTail<Entries, Seen>;
 
-type IsMutableArray<Value> = Value extends unknown[] ? true : false;
-
 type ClosedStructEntries<Entries extends readonly ValidationStructEntry[]> =
-  true extends IsUnion<Entries>
+  IsAny<Entries> extends true
     ? never
-    : true extends IsMutableArray<Entries>
-      ? never
-      : true extends IsMutableArray<Entries[number]>
-        ? never
-        : number extends Entries["length"]
-          ? never
-          : [InvalidStructEntry<Entries>] extends [never]
-            ? [DuplicateStructKey<Entries>] extends [never]
-              ? unknown
-              : never
-            : never;
+    : true extends IsUnion<Entries>
+      ? SelawsTypeError<"Validation.struct() requires a single exact tuple of [key, Validation] pairs, not a union.">
+      : true extends IsMutableArray<Entries>
+        ? SelawsTypeError<"Validation.struct() requires a readonly outer tuple of [key, Validation] pairs (use 'as const' for prebuilt arrays).">
+        : true extends IsMutableArray<Entries[number]>
+          ? SelawsTypeError<"Validation.struct() requires readonly [key, Validation] pairs (use 'as const' for prebuilt entries).">
+          : number extends Entries["length"]
+            ? SelawsTypeError<"Validation.struct() expects a finite readonly tuple of [key, Validation] pairs (not a plain object or open-length array).">
+            : [InvalidStructEntry<Entries>] extends [never]
+              ? [DuplicateStructKey<Entries>] extends [never]
+                ? unknown
+                : SelawsTypeError<"Validation.struct() keys must be unique.">
+              : SelawsTypeError<"Validation.struct() keys must be single raw literal strings (no unions, broad strings, symbols, enums, or branded keys).">;
 
 type ValidationStructValues<Entries extends readonly ValidationStructEntry[]> =
   Readonly<{
@@ -376,10 +371,10 @@ export const unwrapOrElse = <T, E, U>(
 ): T | U => (validation.valid ? validation.value : fallback(validation.issues));
 
 /**
- * Accumulates already-materialized tuple/array Validations.
+ * Accumulates a readonly tuple or array of already-materialized Validations.
  *
- * Complete success preserves value positions. Failure concatenates every issue
- * collection in input order.
+ * Pass an array literal or a `readonly` array (no extra properties). Complete
+ * success preserves value positions; failure concatenates all issues in input order.
  */
 export const all = <const V extends readonly Validation<unknown, unknown>[]>(
   validations: V & PositionArrayInput<V>,
@@ -410,14 +405,22 @@ export const all = <const V extends readonly Validation<unknown, unknown>[]>(
 };
 
 /**
- * Accumulates a finite exact list of keyed, already-materialized Validations.
+ * Accumulates a finite readonly tuple of `[key, Validation]` pairs (not a plain
+ * object) with unique raw string literal keys.
  *
- * Complete success preserves the declared key/value shape. Failure concatenates
- * every issue collection in entry order.
+ * Complete success builds a readonly object with the declared keys; failure
+ * concatenates every issue collection in entry order.
+ *
+ * @example
+ * ```ts
+ * const form = Validation.struct([
+ *   ["name", validateName(raw.name)],
+ *   ["email", validateEmail(raw.email)],
+ * ]);
+ * ```
  */
 export const struct = <const Entries extends readonly ValidationStructEntry[]>(
-  entries: Entries,
-  ..._closed: ClosedStructEntries<Entries> extends never ? [never] : []
+  entries: Entries & ClosedStructEntries<Entries>,
 ): Validation<ValidationStructValues<Entries>, ValidationStructIssue<Entries>> => {
   if (!Array.isArray(entries)) {
     throw new TypeError("Validation.struct() expects an array of entries.");
@@ -496,7 +499,9 @@ export const struct = <const Entries extends readonly ValidationStructEntry[]>(
   return valid(output as ValidationStructValues<Entries>);
 };
 
-/** Converts Ok to Valid and Err to one Invalid issue. */
+/**
+ * Converts Ok to Valid and Err to one Invalid issue without flattening array errors.
+ */
 export const fromResult = <T, E>(result: Result<T, E>): Validation<T, E> =>
   result.ok ? valid(result.value) : invalid(result.error);
 

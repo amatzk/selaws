@@ -1,4 +1,11 @@
-import type { IsUnion, Scalar, SingleScalar } from "./internal/scalar.js";
+import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
+import {
+  type IsMutableArray,
+  type IsUnion,
+  isScalar,
+  type Scalar,
+  type SingleScalar,
+} from "./internal/scalar.js";
 
 /** Scalar identifiers used as Protocol states. */
 export type State = Scalar;
@@ -12,8 +19,6 @@ export type Transition<
   Via extends Label = Label,
   To extends State = State,
 > = readonly [from: From, label: Via, to: To];
-
-type IsMutableArray<Value> = Value extends unknown[] ? true : false;
 
 type InvalidTransitionEntry<Transitions extends readonly Transition[]> = {
   [Index in keyof Transitions]: Transitions[Index] extends readonly [
@@ -31,21 +36,24 @@ type InvalidTransitionEntry<Transitions extends readonly Transition[]> = {
     : Index;
 }[number];
 
+// unknown admits the declaration; never rejects any; SelawsTypeError names the defect.
 type ClosedTransitions<Transitions extends readonly Transition[]> =
-  true extends IsUnion<Transitions>
+  IsAny<Transitions> extends true
     ? never
-    : true extends IsMutableArray<Transitions>
-      ? never
-      : true extends IsMutableArray<Transitions[number]>
-        ? never
-        : number extends Transitions["length"]
-          ? never
-          : [InvalidTransitionEntry<Transitions>] extends [never]
-            ? unknown
-            : never;
+    : true extends IsUnion<Transitions>
+      ? SelawsTypeError<"Protocol.define() requires a single exact transition tuple, not a union of relations.">
+      : true extends IsMutableArray<Transitions>
+        ? SelawsTypeError<"Protocol.define() requires a readonly outer tuple (pass a tuple literal or use 'as const').">
+        : true extends IsMutableArray<Transitions[number]>
+          ? SelawsTypeError<"Protocol.define() requires readonly [from, label, to] triples (use 'as const').">
+          : number extends Transitions["length"]
+            ? SelawsTypeError<"Protocol.define() requires a finite tuple of [from, label, to] triples, not an open-length array.">
+            : [InvalidTransitionEntry<Transitions>] extends [never]
+              ? unknown
+              : SelawsTypeError<"Protocol.define() transitions must be [from, label, to] triples of single raw literal strings, numbers, bigints, or booleans (no broad types, unions, symbols, enums, or branded scalars).">;
 
 type ExactTransitions<Transitions extends readonly Transition[]> =
-  ClosedTransitions<Transitions> extends never ? never : Transitions;
+  unknown extends ClosedTransitions<Transitions> ? Transitions : never;
 
 type TransitionUnion<Transitions extends readonly Transition[]> =
   ExactTransitions<Transitions>[number];
@@ -95,12 +103,16 @@ type Projection<T> = [T] extends [never] ? readonly [] : readonly [T, ...T[]];
 
 /** Named declaration surface of an exact finite relation. */
 export interface ProtocolRelation<Transitions extends readonly Transition[]> {
+  /** Frozen, deduplicated state identifiers occurring in the relation. */
   readonly states: Projection<States<Transitions>>;
+  /** Frozen, deduplicated transition labels occurring in the relation. */
   readonly labels: Projection<Labels<Transitions>>;
+  /** Returns a frozen array of admissible targets for `(from, label)` (possibly empty). */
   readonly targets: <From extends States<Transitions>, Via extends Labels<Transitions>>(
     from: From,
     label: Via,
   ) => readonly Next<Transitions, From, Via>[];
+  /** Tests whether `(from, label, to)` is declared in this relation (SameValueZero). */
   readonly allows: <
     From extends States<Transitions>,
     Via extends Labels<Transitions>,
@@ -114,30 +126,29 @@ export interface ProtocolRelation<Transitions extends readonly Transition[]> {
 
 /** Runtime membership and projections of one exact immutable labeled transition relation. */
 export type Protocol<Transitions extends readonly Transition[]> =
-  ClosedTransitions<Transitions> extends never ? never : ProtocolRelation<Transitions>;
-
-const isScalarIdentifier = (value: unknown): value is Scalar => {
-  switch (typeof value) {
-    case "string":
-    case "number":
-    case "bigint":
-    case "boolean":
-    case "symbol":
-      return true;
-    default:
-      return false;
-  }
-};
+  unknown extends ClosedTransitions<Transitions>
+    ? ProtocolRelation<Transitions>
+    : never;
 
 /**
- * Defines one exact immutable admissible labeled transition relation.
+ * Defines one exact immutable admissible labeled transition relation from a
+ * finite readonly tuple of readonly `[from, label, to]` raw literal triples.
  *
- * The runtime relation snapshots the supplied triples and uses SameValueZero
- * equality through Map and Set.
+ * Owns transition admissibility (`allows`, `targets`, `states`, `labels`) only;
+ * current state, effects, persistence, and concurrency control stay with the application.
+ *
+ * @example
+ * ```ts
+ * const transitions = [
+ *   ["pending", "pay", "paid"],
+ *   ["pending", "cancel", "cancelled"],
+ * ] as const;
+ * const OrderProtocol = Protocol.define(transitions);
+ * OrderProtocol.allows("pending", "pay", "paid"); // true
+ * ```
  */
 export const define = <const Transitions extends readonly Transition[]>(
-  transitions: Transitions &
-    (ClosedTransitions<Transitions> extends never ? never : unknown),
+  transitions: Transitions & ClosedTransitions<Transitions>,
 ): Protocol<Transitions> => {
   if (!Array.isArray(transitions)) {
     throw new TypeError("Protocol declarations must be arrays.");
@@ -171,11 +182,7 @@ export const define = <const Transitions extends readonly Transition[]>(
     const label = transition[1];
     const to = transition[2];
 
-    if (
-      !isScalarIdentifier(from) ||
-      !isScalarIdentifier(label) ||
-      !isScalarIdentifier(to)
-    ) {
+    if (!isScalar(from) || !isScalar(label) || !isScalar(to)) {
       throw new TypeError("Protocol states and labels must be scalar identifiers.");
     }
 

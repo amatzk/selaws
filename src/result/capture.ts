@@ -48,10 +48,18 @@ const attemptRuntime = <T, E>(
 /**
  * Captures one synchronous invocation boundary as Result.
  *
- * Thrown values are mapped from unknown into the caller's recoverable error
- * type. A callable returned `then`, or failure while observing `then`, is a
- * sync-boundary contract error outside that mapper. A thrown mapper remains an
- * abrupt JavaScript completion.
+ * Thrown values are mapped from `unknown` into the caller's recoverable error
+ * type. Synchronous only: returning a Promise/thenable is rejected statically
+ * and raises a contract `TypeError` outside `mapThrown` (use `attemptAsync()`
+ * for Promises). A thrown mapper remains an abrupt JavaScript completion.
+ *
+ * @example
+ * ```ts
+ * const parsed = Result.attempt(
+ *   () => JSON.parse(text) as unknown,
+ *   (cause) => ({ kind: "invalid-json" as const, cause }),
+ * );
+ * ```
  */
 export function attempt<T extends SyncPrimitive, E>(
   read: () => T,

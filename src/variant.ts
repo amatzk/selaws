@@ -1,6 +1,13 @@
 import type { CallbackResult } from "./internal/callback.js";
+import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
 import { ownMatchHandler } from "./internal/match.js";
-import type { SingleName, SingleSymbol, Token } from "./internal/scalar.js";
+import type {
+  IsMutableArray,
+  IsUnion,
+  SingleName,
+  SingleSymbol,
+  Token,
+} from "./internal/scalar.js";
 
 export type UnitSpec = symbol & {
   readonly "~selaws.variant.case": "unit";
@@ -14,12 +21,6 @@ export type PayloadSpec<T> = symbol & {
 type CaseSpec = UnitSpec | PayloadSpec<unknown>;
 type CaseSpecs = Readonly<Record<string, CaseSpec>>;
 type CaseEntry = readonly [name: string, spec: CaseSpec];
-
-type IsUnion<T, Whole = T> = T extends Whole
-  ? [Whole] extends [T]
-    ? false
-    : true
-  : never;
 
 type EntryName<Entry> = Entry extends readonly [infer Name extends string, CaseSpec]
   ? Name
@@ -157,22 +158,36 @@ type DuplicateCaseName<
                         >
   : DuplicateCaseNameTail<Entries, Seen>;
 
-type IsMutableArray<Value> = Value extends unknown[] ? true : false;
+type LocalVariantToken<TokenValue extends symbol> =
+  IsAny<TokenValue> extends true
+    ? never
+    : [TokenValue] extends [SingleSymbol<TokenValue>]
+      ? unknown
+      : SelawsTypeError<"Variant.define() requires a single unique symbol token. Use Variant.shared() for string contracts or Variant.structural() for unbranded unions.">;
+
+type SharedVariantContract<Name extends string> =
+  IsAny<Name> extends true
+    ? never
+    : [Name] extends [SingleName<Name>]
+      ? unknown
+      : SelawsTypeError<"Variant.shared() requires a single literal string contract (e.g. 'domain/Event@1'). Use Variant.define() for local symbol tokens.">;
 
 type ClosedCaseEntries<Entries extends readonly CaseEntry[]> =
-  true extends IsUnion<Entries>
+  IsAny<Entries> extends true
     ? never
-    : true extends IsMutableArray<Entries>
-      ? never
-      : true extends IsMutableArray<Entries[number]>
-        ? never
-        : number extends Entries["length"]
-          ? never
-          : [InvalidCaseEntry<Entries>] extends [never]
-            ? [DuplicateCaseName<Entries>] extends [never]
-              ? unknown
-              : never
-            : never;
+    : true extends IsUnion<Entries>
+      ? SelawsTypeError<"Variant declarations require a single exact tuple of [name, spec] entries, not a union.">
+      : true extends IsMutableArray<Entries>
+        ? SelawsTypeError<"Variant declarations require a readonly outer tuple of [name, spec] entries (use 'as const' for prebuilt arrays).">
+        : true extends IsMutableArray<Entries[number]>
+          ? SelawsTypeError<"Variant declarations require readonly [name, spec] pairs (use 'as const' for prebuilt entries).">
+          : number extends Entries["length"]
+            ? SelawsTypeError<"Variant declarations require a finite readonly tuple of [name, spec] pairs (not a plain object or open-length array).">
+            : [InvalidCaseEntry<Entries>] extends [never]
+              ? [DuplicateCaseName<Entries>] extends [never]
+                ? unknown
+                : SelawsTypeError<"Variant case names must be unique.">
+              : SelawsTypeError<"Variant case entries must be [literalStringName, Variant.unit | Variant.payload<T>()] pairs (no unions, templates, enums, or mixed unit/payload specs).">;
 
 type CaseSpecsFromEntries<Entries extends readonly CaseEntry[]> = Readonly<{
   [Entry in Entries[number] as EntryName<Entry>]: EntrySpec<Entry>;
@@ -276,11 +291,14 @@ type MatchResult<
 > = CallbackResult<Handlers[CaseName<Specs>]>;
 
 type HandlerKeys<Handlers> = Handlers extends unknown ? keyof Handlers : never;
-type ExactHandlerKeys<Handlers, Name extends PropertyKey> = [
-  Exclude<Name, keyof Handlers> | Exclude<HandlerKeys<Handlers>, Name>,
-] extends [never]
-  ? unknown
-  : never;
+type ExactHandlerKeys<Handlers, Name extends PropertyKey> =
+  IsAny<Handlers> extends true
+    ? never
+    : [Exclude<Name, keyof Handlers> | Exclude<HandlerKeys<Handlers>, Name>] extends [
+          never,
+        ]
+      ? unknown
+      : SelawsTypeError<"Variant.match() handlers must have exactly the declared case keys (no undeclared keys).">;
 
 type VariantFamilyDeclaration<
   TokenValue extends FamilyIdentity,
@@ -311,7 +329,11 @@ export interface VariantFamily<
     ? readonly []
     : readonly [CaseName<Specs>, ...CaseName<Specs>[]];
   readonly make: Constructors<TokenValue, Specs>;
-  /** Eliminates this family under the shared Match law. */
+  /**
+   * Eliminates this family under the shared Match law.
+   * Requires an explicit own data-function handler for every declared case
+   * and rejects undeclared handler keys (including on prebuilt objects).
+   */
   readonly match: <const Handlers extends Matchers<Specs>>(
     value: VariantValue<TokenValue, Specs>,
     handlers: Handlers & NoInfer<ExactHandlerKeys<Handlers, CaseName<Specs>>>,
@@ -467,14 +489,29 @@ const createFamily = <
   return Object.freeze(family);
 };
 
-/** Defines one declaration-owned closed Variant family. */
+/**
+ * Defines one declaration-owned closed Variant family from a caller `unique symbol`
+ * and a finite readonly tuple of `[caseName, Variant.unit | Variant.payload<T>()]` pairs.
+ *
+ * Values are plain `{ tag }` or `{ tag, value }` objects. Use `Variant.shared()`
+ * for cross-package string contracts or `Variant.structural()` for unbranded unions.
+ *
+ * @example
+ * ```ts
+ * const msgKey: unique symbol = Symbol("Message");
+ * const Message = Variant.define(msgKey, [
+ *   ["quit", Variant.unit],
+ *   ["write", Variant.payload<string>()],
+ * ]);
+ * type Message = Variant.Value<typeof Message>;
+ * ```
+ */
 export const define = <
   const TokenValue extends symbol,
   const Entries extends readonly CaseEntry[],
 >(
-  token: TokenValue & SingleSymbol<TokenValue>,
-  entries: Entries,
-  ..._closed: ClosedCaseEntries<Entries> extends never ? [never] : []
+  token: TokenValue & LocalVariantToken<TokenValue>,
+  entries: Entries & ClosedCaseEntries<Entries>,
 ): VariantFamily<TokenValue, CaseSpecsFromEntries<Entries>> => {
   if (typeof token !== "symbol") {
     throw new TypeError("Local Variant declarations require a symbol token.");
@@ -483,14 +520,17 @@ export const define = <
   return createFamily<TokenValue, Entries>(token, entries);
 };
 
-/** Defines one intentionally shared structural Variant family contract. */
+/**
+ * Defines one intentionally shared Variant family contract. Values carry the
+ * structural phantom key of the literal string contract, so independent
+ * declarations are compatible only when the contract and exact case signatures match.
+ */
 export const shared = <
   const Name extends string,
   const Entries extends readonly CaseEntry[],
 >(
-  contract: Name & SingleName<Name>,
-  entries: Entries,
-  ..._closed: ClosedCaseEntries<Entries> extends never ? [never] : []
+  contract: Name & SharedVariantContract<Name>,
+  entries: Entries & ClosedCaseEntries<Entries>,
 ): VariantFamily<Name, CaseSpecsFromEntries<Entries>> => {
   if (typeof contract !== "string") {
     throw new TypeError("Shared Variant declarations require a string contract.");
@@ -499,11 +539,14 @@ export const shared = <
   return createFamily<Name, Entries>(contract, entries);
 };
 
-/** Defines a closed case vocabulary with intentional structural value compatibility. */
+/**
+ * Defines a closed case vocabulary with intentional structural value compatibility
+ * (no nominal brand). Plain `{ tag }` / `{ tag, value }` literals remain assignable.
+ */
 export const structural = <const Entries extends readonly CaseEntry[]>(
-  entries: Entries,
-  ..._closed: ClosedCaseEntries<Entries> extends never ? [never] : []
-): VariantFamily<null, CaseSpecsFromEntries<Entries>> => createFamily(null, entries);
+  entries: Entries & ClosedCaseEntries<Entries>,
+): VariantFamily<null, CaseSpecsFromEntries<Entries>> =>
+  createFamily<null, Entries>(null, entries);
 
 type VariantFacade = Readonly<{
   define: typeof define;

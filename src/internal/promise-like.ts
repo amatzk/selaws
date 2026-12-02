@@ -1,4 +1,4 @@
-type IsAny<T> = 0 extends 1 & T ? true : false;
+import type { IsAny, SelawsTypeError } from "./diagnostic.js";
 
 type BroadFunction = FunctionConstructor["prototype"];
 
@@ -14,5 +14,5 @@ export type NotPromiseLike<T> =
   IsAny<T> extends true
     ? T
     : true extends (T extends unknown ? HasCallableThen<T> : never)
-      ? never
+      ? SelawsTypeError<"Result.attempt() expects a synchronous thunk; use attemptAsync() for Promise-like returns.">
       : T;
