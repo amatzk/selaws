@@ -220,6 +220,6 @@ type ProtocolFacade = Readonly<{
 }>;
 
 /** Exact finite admissible labeled transition relations. */
-export const Protocol: ProtocolFacade = {
+export const Protocol: ProtocolFacade = Object.freeze({
   define,
-};
+});

@@ -115,6 +115,14 @@ Identity and Evidence remain independent scalar meanings. Identity says which
 domain scalar this is. Evidence says which stable fact has been established
 about that same scalar.
 
+Each owner's operations are reachable through one frozen facade object:
+`identity` (with `identity.shared`), `evidence` (with `evidence.shared`),
+`Vocabulary`, `Protocol`, `Variant`, `Option`, `Validation`, and `Result`.
+The root entry re-exports the same objects as the focused entries. A facade's
+members cannot be replaced, added, or removed, so every consumer in a realm
+reaches the owner's own operations. Freezing a facade does not freeze the
+carrier values its operations return.
+
 Application code composes owners through ordinary typed values.
 
 ## 3. Composition law
@@ -347,7 +355,10 @@ caller-provided declaration data.
 `Variant.define` snapshots case names and case kinds.
 
 Vocabulary, Protocol and Variant typed declarations require readonly finite tuples and
-reject directly mutable declaration arrays. Protocol additionally requires one
+reject directly mutable declaration arrays. Typed Vocabulary declarations also
+reject duplicate members: raw literal types are canonical, so two positions
+with the same literal type denote SameValueZero-equal members (`0` and `-0`
+included). Protocol additionally requires one
 concrete scalar identity in every transition position; broad scalar spaces and
 unions do not denote one exact typed relation. This prevents static Protocol
 projections from becoming an upper approximation of a different concrete
@@ -365,7 +376,7 @@ state, or external storage.
 ## 11. TypeScript trust model
 
 Selaws validates runtime-observable declaration grammar that belongs to Selaws.
-That includes local/shared declaration token kind, Vocabulary member grammar, concrete Protocol runtime
+That includes local/shared declaration token kind, Vocabulary member grammar and uniqueness, concrete Protocol runtime
 scalar entries, Variant declaration entry shape and duplicate-name/case-marker
 identity, `Validation.struct` entry/key grammar, and the selected Match
 handler's own-data-callable boundary.

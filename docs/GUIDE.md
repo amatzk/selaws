@@ -12,6 +12,7 @@ Start with the question the code must answer.
 | --- | --- | --- |
 | What scalar value is this? | Identity | branded scalar |
 | What stable fact is established about this scalar? | Evidence | additional scalar fact |
+| Is this scalar a member of one declared finite set? | Vocabulary | frozen scalar tuple + membership guard |
 | Which transition is admissible? | Protocol | labeled relation |
 | Which member of a closed family is this? | Variant | tagged object |
 | Is a value present? | Option | Some / None |
@@ -27,6 +28,7 @@ A useful reading classification is:
 Value / relation laws
   Identity
   Evidence
+  Vocabulary
   Protocol
   Variant
 
@@ -249,10 +251,7 @@ positions.
 Validation is for checks that can all run from already-available inputs.
 
 ```ts
-import {
-  Validation,
-  type Validation as ValidationValue,
-} from "selaws/validation";
+import { Validation } from "selaws/validation";
 
 type Issue =
   | "name-required"
@@ -260,14 +259,14 @@ type Issue =
 
 const validateName = (
   value: string,
-): ValidationValue<string, Issue> =>
+): Validation<string, Issue> =>
   value.length > 0
     ? Validation.valid(value)
     : Validation.invalid("name-required");
 
 const validateEmail = (
   value: string,
-): ValidationValue<string, Issue> =>
+): Validation<string, Issue> =>
   value.includes("@")
     ? Validation.valid(value)
     : Validation.invalid("email-invalid");
@@ -289,14 +288,11 @@ until the first succeeds. That is Result-shaped work.
 ## 6. Use Result for dependent recoverable work
 
 ```ts
-import {
-  Result,
-  type Result as ResultValue,
-} from "selaws/result";
+import { Result } from "selaws/result";
 
 const parsePort = (
   text: string,
-): ResultValue<number, "invalid-port"> => {
+): Result<number, "invalid-port"> => {
   const value = Number(text);
 
   return Number.isInteger(value) && value > 0 && value <= 65_535
@@ -506,7 +502,7 @@ A closed domain error family composes naturally with Result.
 
 ```ts
 type LoadUserResult =
-  ResultValue<User, LoadUserError>;
+  Result<User, LoadUserError>;
 
 const loadUser = async (
   id: UserId,
@@ -703,9 +699,9 @@ Selaws does not define `AsyncOption`, `AsyncValidation`, or an asynchronous
 Result carrier. Use Promise directly.
 
 ```ts
-Promise<ResultValue<T, E>>
+Promise<Result<T, E>>
 Promise<Option<T>>
-Promise<ValidationValue<T, E>>
+Promise<Validation<T, E>>
 ```
 
 Independent asynchronous work can be scheduled first and then combined:
@@ -816,17 +812,20 @@ Root facades make mixed-owner application code readable:
 ```ts
 import {
   Option,
-  Protocol,
   Result,
   Validation,
-  Variant,
+  Vocabulary,
 } from "selaws";
 
-Protocol.define(...);
-Variant.define(...);
-Option.map(...);
-Validation.map(...);
-Result.map(...);
+const Mode = Vocabulary.define(["manual", "automatic"]);
+
+const parseMode = (raw: unknown) =>
+  Mode.has(raw)
+    ? Result.ok(raw)
+    : Result.err("unknown-mode" as const);
+
+const checkedMode = Validation.fromResult(parseMode("manual"));
+const defaultMode = Option.some(Mode.values[0]);
 ```
 
 The facade name keeps the semantic owner visible even when several primitives

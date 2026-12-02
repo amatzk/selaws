@@ -289,6 +289,9 @@ define([[brandedTrue, "go", false]]);
 define([[true, "go", brandedFalse]]);
 // @ts-expect-error a phantom boolean label is not a distinct runtime label
 define([["a", brandedTrue, "b"]]);
+declare const brandedBigint: 1n & { readonly [booleanBrand]: true };
+// @ts-expect-error a phantom bigint key is not a runtime-distinct state
+define([[brandedBigint, "go", 2n]]);
 
 declare enum FirstStringEnum {
   A = "a",

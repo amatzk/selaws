@@ -54,16 +54,12 @@ ResultError
 
 Generic operation names such as `map`, `match`, `define`, and `Next` are
 not exported as root-level functions. They belong to focused subpaths or to the
-corresponding facade.
+corresponding facade. Every facade, including `identity.shared` and
+`evidence.shared`, is a frozen object shared by the root and its focused entry;
+the carrier values its operations return are not frozen.
 
 ```ts
-import {
-  Option,
-  Protocol,
-  Result,
-  Validation,
-  Variant,
-} from "selaws";
+import { Option, Result } from "selaws";
 
 const maybe = Option.some(1);
 const success = Result.ok(1);
@@ -246,9 +242,10 @@ if (Status.has(input)) {
 }
 ```
 
-The definition snapshots an exact finite readonly scalar tuple, rejects
-duplicate values at runtime, and returns immutable `values` and a
-membership type guard `has` using SameValueZero. The tuple's exact positional
+The definition snapshots an exact finite readonly scalar tuple and returns
+immutable `values` and a membership type guard `has` using SameValueZero.
+Duplicate members are rejected by the type of a typed declaration (for example
+`["open", "open"]` or `[0, -0]`) and at runtime under SameValueZero. The tuple's exact positional
 types and the set's positive/negative narrowing are preserved. It adds no
 nominal identity, payload or transition semantics. See
 [the Vocabulary law](./laws/vocabulary.md).
@@ -302,6 +299,8 @@ validation and concrete snapshot semantics.
 ### Static projections
 
 ```ts
+import type { Labels, Next, States } from "selaws/protocol";
+
 type State =
   States<typeof transitions>;
 

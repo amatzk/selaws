@@ -170,7 +170,7 @@ type OptionFacade = Readonly<{
 }>;
 
 /** Facade for Option construction, transformation, elimination, and collection. */
-export const Option: OptionFacade = {
+export const Option: OptionFacade = Object.freeze({
   all,
   andThen,
   filter,
@@ -188,4 +188,4 @@ export const Option: OptionFacade = {
   toUndefined,
   unwrapOr,
   unwrapOrElse,
-};
+});

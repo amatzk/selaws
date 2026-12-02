@@ -286,11 +286,11 @@ failure.
 ## Sequence recoverable work with Result
 
 ```ts
-import { Result, type Result as ResultValue } from "selaws/result";
+import { Result } from "selaws/result";
 
 const parsePort = (
   text: string,
-): ResultValue<number, "invalid-port"> => {
+): Result<number, "invalid-port"> => {
   const value = Number(text);
 
   return Number.isInteger(value) && value > 0 && value <= 65_535
@@ -354,7 +354,7 @@ const LoadUserError = Variant.define(loadUserErrorKey, [
 type LoadUserError = Variant.Value<typeof LoadUserError>;
 
 type LoadUserResult =
-  ResultValue<User, LoadUserError>;
+  Result<User, LoadUserError>;
 ```
 
 Result owns recoverable success/failure. Variant owns which error alternative
@@ -384,7 +384,7 @@ when an Err should become a thrown JavaScript value.
 Promise remains the async owner:
 
 ```ts
-Promise<ResultValue<T, E>>
+Promise<Result<T, E>>
 Promise<Option<T>>
 Promise<Validation<T, E>>
 ```

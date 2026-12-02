@@ -12,6 +12,9 @@ declare const input: unknown;
 if (Status.has(input)) {
   const status: Status = input;
 }
+
+// @ts-expect-error duplicate member
+Vocabulary.define(["open", "closed", "open"]);
 ```
 
 ## Exact declaration and projection
@@ -22,10 +25,12 @@ members, alternative tuples, mutable tuples, open arrays, phantom-branded
 members, enum members and symbol types cannot establish an exact typed vocabulary.
 Unique-symbol types need not correspond to runtime singletons. JavaScript callers
 may still supply concrete symbol values with SameValueZero membership. The empty vocabulary is valid.
-The runtime boundary requires an array of own scalar positions and rejects
-duplicate members using SameValueZero equality. Duplicate declarations that
-type-check are still runtime declaration errors; the successful return is the
-guarantee, not a promise that every typed call returns.
+A typed declaration with duplicate members is rejected: raw literal types are
+canonical, so two positions with the same literal type are SameValueZero-equal
+(`["open", "open"]`, `[0, -0]` and `[1n, 0x1n]` do not type-check). The runtime
+boundary requires an array of own scalar positions and rejects duplicate
+members using SameValueZero equality for every caller, including JavaScript,
+`any` and assertion-widened input.
 
 The immutable snapshot exposes only the declared positions as `values`,
 in declaration order. That order is available for presentation; membership

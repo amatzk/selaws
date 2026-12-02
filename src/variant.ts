@@ -514,13 +514,13 @@ type VariantFacade = Readonly<{
 }>;
 
 /** Closed labeled alternatives with explicit local or shared family identity. */
-export const Variant: VariantFacade = {
+export const Variant: VariantFacade = Object.freeze({
   define,
   payload,
   shared,
   structural,
   unit,
-};
+});
 
 export namespace Variant {
   /** Extracts the closed value union produced by one Variant family. */

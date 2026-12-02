@@ -185,13 +185,13 @@ type IdentityFacade = Readonly<{
   symbol: LocalIdentityFactory<symbol>;
 }>;
 
-const shared: SharedIdentityFacade = {
+const shared: SharedIdentityFacade = Object.freeze({
   bigint: sharedIdentityFactory(isBigint),
   boolean: sharedIdentityFactory(isBoolean),
   number: sharedIdentityFactory(isNumber),
   string: sharedIdentityFactory(isString),
   symbol: sharedIdentityFactory(isSymbol),
-};
+});
 
 /**
  * Scalar identity formation.
@@ -199,7 +199,7 @@ const shared: SharedIdentityFacade = {
  * Local factories use caller-owned symbol tokens. Shared factories require an
  * explicit string interoperability contract.
  */
-export const identity: IdentityFacade = {
+export const identity: IdentityFacade = Object.freeze({
   bigint: localIdentityFactory(isBigint),
   boolean: localIdentityFactory(isBoolean),
   define: defineIdentity,
@@ -207,7 +207,7 @@ export const identity: IdentityFacade = {
   shared,
   string: localIdentityFactory(isString),
   symbol: localIdentityFactory(isSymbol),
-};
+});
 
 export namespace identity {
   /** Extracts the scalar identity value type produced by an identity declaration. */

@@ -523,7 +523,7 @@ type ValidationFacade = Readonly<{
 }>;
 
 /** Facade for Validation construction, transformation, and accumulation. */
-export const Validation: ValidationFacade = {
+export const Validation: ValidationFacade = Object.freeze({
   all,
   fromOption,
   fromResult,
@@ -537,4 +537,4 @@ export const Validation: ValidationFacade = {
   unwrapOr,
   unwrapOrElse,
   valid,
-};
+});

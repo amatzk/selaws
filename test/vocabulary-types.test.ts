@@ -40,6 +40,7 @@ declare const broadSymbol: symbol;
 declare const pattern: `x:${string}`;
 declare const branded: true & { readonly brand: "proof" };
 declare const brandedNumber: 1 & { readonly brand: "proof" };
+declare const brandedBigint: 1n & { readonly brand: "proof" };
 // @ts-expect-error alternative member is not an exact vocabulary
 Vocabulary.define([unionMember]);
 // @ts-expect-error alternative declarations do not define one vocabulary
@@ -64,6 +65,20 @@ Vocabulary.define([pattern]);
 Vocabulary.define([branded]);
 // @ts-expect-error a phantom fact cannot be derived from raw equality
 Vocabulary.define([brandedNumber]);
+// @ts-expect-error a phantom fact cannot be derived from raw equality
+Vocabulary.define([brandedBigint]);
+// @ts-expect-error duplicate string member
+Vocabulary.define(["open", "closed", "open"]);
+// @ts-expect-error +0 and -0 are one SameValueZero member
+Vocabulary.define([0, -0]);
+// @ts-expect-error duplicate bigint member in another spelling
+Vocabulary.define([1n, 0x1n]);
+// @ts-expect-error duplicate boolean member
+Vocabulary.define([true, false, true]);
+const distinctKinds = Vocabulary.define(["1", 1, 1n, true, "true"]);
+type _distinctKinds = Expect<
+  Equal<(typeof distinctKinds.values)[number], "1" | 1 | 1n | true | "true">
+>;
 // @ts-expect-error projection is readonly
 Status.values.push("open");
 void root;

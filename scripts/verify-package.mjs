@@ -118,10 +118,7 @@ try {
     ["readme-vocabulary.ts", 'import { Vocabulary } from "selaws/vocabulary";'],
     ["readme-protocol.ts", 'import { Protocol, type Next } from "selaws/protocol";'],
     ["readme-variant.ts", 'import { Variant } from "selaws/variant";'],
-    [
-      "readme-result.ts",
-      'import { Result, type Result as ResultValue } from "selaws/result";',
-    ],
+    ["readme-result.ts", 'import { Result } from "selaws/result";'],
   ];
   for (const [path, prefix] of exampleImports) {
     const examples = readmeBlocks.filter((block) => block.startsWith(prefix));
@@ -326,7 +323,7 @@ void next;
   // These are compiler-regression floors, not public declaration-size limits.
   const scaleEntryCount = 2000;
   const protocolNextProbeCount = 64;
-  const scaleOwners = ["variant", "validation", "protocol"];
+  const scaleOwners = ["vocabulary", "variant", "validation", "protocol"];
 
   for (const owner of scaleOwners) {
     writeFileSync(
@@ -370,6 +367,32 @@ if (scaleVariantValue.tag === "case1999") {
 }
 
 void scaleVariantFirst;
+`,
+  );
+
+  const vocabularyScaleMembers = Array.from(
+    { length: scaleEntryCount },
+    (_, index) => `  "member${index}",`,
+  ).join("\n");
+
+  writeFileSync(
+    join(consumer, "scale-vocabulary.ts"),
+    `import { Vocabulary } from "selaws/vocabulary";
+
+const ScaleVocabulary = Vocabulary.define([
+${vocabularyScaleMembers}
+]);
+const scaleVocabularyLast: (typeof ScaleVocabulary.values)[number] = "member${
+      scaleEntryCount - 1
+    }";
+
+// @ts-expect-error a duplicate after every distinct member is still rejected
+Vocabulary.define([
+${vocabularyScaleMembers}
+  "member0",
+]);
+
+void scaleVocabularyLast;
 `,
   );
 
@@ -1828,29 +1851,6 @@ for (const internalSpecifier of [
     "./vocabulary",
   ]);
 
-  for (const path of [
-    "LICENSE",
-    "README.md",
-    "docs/SEMANTICS.md",
-    "docs/API.md",
-    "docs/GUIDE.md",
-    "docs/laws/evidence.md",
-    "docs/laws/identity.md",
-    "docs/laws/match.md",
-    "docs/laws/option.md",
-    "docs/laws/protocol.md",
-    "docs/laws/result.md",
-    "docs/laws/variant.md",
-    "docs/laws/validation.md",
-    "docs/laws/vocabulary.md",
-  ]) {
-    assert.equal(
-      existsSync(join(installedRoot, path)),
-      true,
-      `package is missing ${path}`,
-    );
-  }
-
   const listRelativeFiles = (directory) => {
     const files = [];
 
@@ -1869,6 +1869,18 @@ for (const internalSpecifier of [
     return files.sort();
   };
 
+  for (const path of [
+    "LICENSE",
+    "README.md",
+    ...listRelativeFiles(join(root, "docs")).map((path) => `docs/${path}`),
+  ]) {
+    assert.equal(
+      existsSync(join(installedRoot, path)),
+      true,
+      `package is missing ${path}`,
+    );
+  }
+
   const distDir = join(installedRoot, "dist");
   const sourceFiles = listRelativeFiles(join(installedRoot, "src")).filter((path) =>
     path.endsWith(".ts"),
@@ -1886,24 +1898,15 @@ for (const internalSpecifier of [
     "package dist must exactly match shipped TypeScript sources",
   );
 
-  const requiredEntries = [
-    "index",
-    "identity",
-    "evidence",
-    "option",
-    "protocol",
-    "variant",
-    "validation",
-    "result/index",
-  ];
-
-  for (const entry of requiredEntries) {
-    for (const suffix of [".js", ".d.ts", ".js.map", ".d.ts.map"]) {
-      assert.equal(
-        existsSync(join(distDir, `${entry}${suffix}`)),
-        true,
-        `package is missing dist/${entry}${suffix}`,
-      );
+  for (const target of Object.values(installedPackage.exports)) {
+    for (const path of [target.import, target.types]) {
+      for (const entry of [path, `${path}.map`]) {
+        assert.equal(
+          existsSync(join(installedRoot, entry)),
+          true,
+          `package is missing ${entry}`,
+        );
+      }
     }
   }
 

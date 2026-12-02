@@ -81,7 +81,7 @@ type ResultFacade = Readonly<{
 }>;
 
 /** Complete owner-qualified Result facade, including explicit control boundaries. */
-export const Result: ResultFacade = {
+export const Result: ResultFacade = Object.freeze({
   all,
   andThen,
   attempt,
@@ -100,4 +100,4 @@ export const Result: ResultFacade = {
   orThrow,
   unwrapOr,
   unwrapOrElse,
-};
+});

@@ -161,13 +161,13 @@ type EvidenceFacade = Readonly<{
   symbol: LocalFactFactory<symbol>;
 }>;
 
-const shared: SharedEvidenceFacade = {
+const shared: SharedEvidenceFacade = Object.freeze({
   bigint: sharedFactFactory(isBigint),
   boolean: sharedFactFactory(isBoolean),
   number: sharedFactFactory(isNumber),
   string: sharedFactFactory(isString),
   symbol: sharedFactFactory(isSymbol),
-};
+});
 
 /**
  * Stable scalar facts.
@@ -175,7 +175,7 @@ const shared: SharedEvidenceFacade = {
  * Local factories use caller-owned symbol tokens. Shared factories require an
  * explicit string interoperability contract.
  */
-export const evidence: EvidenceFacade = {
+export const evidence: EvidenceFacade = Object.freeze({
   bigint: localFactFactory(isBigint),
   boolean: localFactFactory(isBoolean),
   define: defineFact,
@@ -183,7 +183,7 @@ export const evidence: EvidenceFacade = {
   shared,
   string: localFactFactory(isString),
   symbol: localFactFactory(isSymbol),
-};
+});
 
 export namespace evidence {
   /** Applies an evidence declaration's fact type to an existing scalar value. */
