@@ -45,118 +45,23 @@ type InvalidCaseEntry<Entries extends readonly CaseEntry[]> = {
     : Index;
 }[number];
 
-type DuplicateCaseNameTail<
-  Entries extends readonly CaseEntry[],
-  Seen extends string,
-> = Entries extends readonly [
-  infer Head extends CaseEntry,
-  ...infer Tail extends readonly CaseEntry[],
-]
-  ? EntryName<Head> extends Seen
-    ? EntryName<Head>
-    : DuplicateCaseNameTail<Tail, Seen | EntryName<Head>>
-  : never;
+type CaseNamePositions<Entries extends readonly CaseEntry[]> = {
+  [Index in keyof Entries as Index extends `${number}`
+    ? EntryName<Entries[Index]>
+    : never]: Index;
+};
 
+// Each position must be the only position recorded for its case name.
 type DuplicateCaseName<
   Entries extends readonly CaseEntry[],
-  Seen extends string = never,
-> = Entries extends readonly [
-  infer Entry0 extends CaseEntry,
-  infer Entry1 extends CaseEntry,
-  infer Entry2 extends CaseEntry,
-  infer Entry3 extends CaseEntry,
-  infer Entry4 extends CaseEntry,
-  infer Entry5 extends CaseEntry,
-  infer Entry6 extends CaseEntry,
-  infer Entry7 extends CaseEntry,
-  infer Entry8 extends CaseEntry,
-  infer Entry9 extends CaseEntry,
-  ...infer Tail extends readonly CaseEntry[],
-]
-  ? EntryName<Entry0> extends Seen
-    ? EntryName<Entry0>
-    : EntryName<Entry1> extends Seen | EntryName<Entry0>
-      ? EntryName<Entry1>
-      : EntryName<Entry2> extends Seen | EntryName<Entry0> | EntryName<Entry1>
-        ? EntryName<Entry2>
-        : EntryName<Entry3> extends
-              | Seen
-              | EntryName<Entry0>
-              | EntryName<Entry1>
-              | EntryName<Entry2>
-          ? EntryName<Entry3>
-          : EntryName<Entry4> extends
-                | Seen
-                | EntryName<Entry0>
-                | EntryName<Entry1>
-                | EntryName<Entry2>
-                | EntryName<Entry3>
-            ? EntryName<Entry4>
-            : EntryName<Entry5> extends
-                  | Seen
-                  | EntryName<Entry0>
-                  | EntryName<Entry1>
-                  | EntryName<Entry2>
-                  | EntryName<Entry3>
-                  | EntryName<Entry4>
-              ? EntryName<Entry5>
-              : EntryName<Entry6> extends
-                    | Seen
-                    | EntryName<Entry0>
-                    | EntryName<Entry1>
-                    | EntryName<Entry2>
-                    | EntryName<Entry3>
-                    | EntryName<Entry4>
-                    | EntryName<Entry5>
-                ? EntryName<Entry6>
-                : EntryName<Entry7> extends
-                      | Seen
-                      | EntryName<Entry0>
-                      | EntryName<Entry1>
-                      | EntryName<Entry2>
-                      | EntryName<Entry3>
-                      | EntryName<Entry4>
-                      | EntryName<Entry5>
-                      | EntryName<Entry6>
-                  ? EntryName<Entry7>
-                  : EntryName<Entry8> extends
-                        | Seen
-                        | EntryName<Entry0>
-                        | EntryName<Entry1>
-                        | EntryName<Entry2>
-                        | EntryName<Entry3>
-                        | EntryName<Entry4>
-                        | EntryName<Entry5>
-                        | EntryName<Entry6>
-                        | EntryName<Entry7>
-                    ? EntryName<Entry8>
-                    : EntryName<Entry9> extends
-                          | Seen
-                          | EntryName<Entry0>
-                          | EntryName<Entry1>
-                          | EntryName<Entry2>
-                          | EntryName<Entry3>
-                          | EntryName<Entry4>
-                          | EntryName<Entry5>
-                          | EntryName<Entry6>
-                          | EntryName<Entry7>
-                          | EntryName<Entry8>
-                      ? EntryName<Entry9>
-                      : DuplicateCaseName<
-                          Tail,
-                          | Seen
-                          | EntryName<Entry0>
-                          | EntryName<Entry1>
-                          | EntryName<Entry2>
-                          | EntryName<Entry3>
-                          | EntryName<Entry4>
-                          | EntryName<Entry5>
-                          | EntryName<Entry6>
-                          | EntryName<Entry7>
-                          | EntryName<Entry8>
-                          | EntryName<Entry9>
-                        >
-  : DuplicateCaseNameTail<Entries, Seen>;
+  Positions extends Readonly<Record<string, unknown>> = CaseNamePositions<Entries>,
+> = {
+  [Index in keyof Entries]: Index extends `${number}`
+    ? [Positions[EntryName<Entries[Index]>]] extends [Index]
+      ? never
+      : Index
+    : never;
+}[number];
 
 type LocalVariantToken<TokenValue extends symbol> =
   IsAny<TokenValue> extends true

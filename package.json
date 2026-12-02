@@ -1,6 +1,6 @@
 {
   "name": "selaws",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Independent semantic primitives for TypeScript with explicit laws.",
   "license": "MIT",
   "keywords": [

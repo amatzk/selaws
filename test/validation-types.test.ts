@@ -151,116 +151,78 @@ struct([
   ["name", valid("second")],
 ]);
 
-const uniqueBelowStructChunk = struct([
-  ["below0", valid(0)],
-  ["below1", valid(1)],
-  ["below2", valid(2)],
-  ["below3", valid(3)],
-  ["below4", valid(4)],
-  ["below5", valid(5)],
-  ["below6", valid(6)],
-  ["below7", valid(7)],
-  ["below8", valid(8)],
+const hostileStruct = struct([
+  ["__proto__", valid(1)],
+  ["toString", valid(2)],
+  ["", valid(3)],
+  ["0", valid(4)],
 ]);
-const uniqueAtStructChunk = struct([
-  ["at0", valid(0)],
-  ["at1", valid(1)],
-  ["at2", valid(2)],
-  ["at3", valid(3)],
-  ["at4", valid(4)],
-  ["at5", valid(5)],
-  ["at6", valid(6)],
-  ["at7", valid(7)],
-  ["at8", valid(8)],
-  ["at9", valid(9)],
-]);
-const uniqueAboveStructChunk = struct([
-  ["above0", valid(0)],
-  ["above1", valid(1)],
-  ["above2", valid(2)],
-  ["above3", valid(3)],
-  ["above4", valid(4)],
-  ["above5", valid(5)],
-  ["above6", valid(6)],
-  ["above7", valid(7)],
-  ["above8", valid(8)],
-  ["above9", valid(9)],
-  ["above10", valid(10)],
-]);
-void uniqueBelowStructChunk;
-void uniqueAtStructChunk;
-void uniqueAboveStructChunk;
+void hostileStruct;
 
-// @ts-expect-error first/last duplicate inside one chunk remains rejected
+// @ts-expect-error duplicate __proto__ struct keys are rejected
 struct([
-  ["within", valid(0)],
-  ["within1", valid(1)],
-  ["within2", valid(2)],
-  ["within3", valid(3)],
-  ["within4", valid(4)],
-  ["within5", valid(5)],
-  ["within6", valid(6)],
-  ["within7", valid(7)],
-  ["within8", valid(8)],
-  ["within", valid(9)],
+  ["__proto__", valid(1)],
+  ["__proto__", valid(2)],
+]);
+// @ts-expect-error duplicate empty-string struct keys are rejected
+struct([
+  ["", valid(1)],
+  ["", valid(2)],
+]);
+// @ts-expect-error duplicate numeric-string struct keys are rejected
+struct([
+  ["0", valid(1)],
+  ["0", valid(2)],
 ]);
 
-const crossBoundarySymbol = "cross-boundary";
-// @ts-expect-error key duplicates spanning the chunk boundary remain rejected
-struct([
-  ["cross0", valid(0)],
-  ["cross1", valid(1)],
-  ["cross2", valid(2)],
-  ["cross3", valid(3)],
-  ["cross4", valid(4)],
-  ["cross5", valid(5)],
-  ["cross6", valid(6)],
-  ["cross7", valid(7)],
-  ["cross8", valid(8)],
-  [crossBoundarySymbol, valid(9)],
-  [crossBoundarySymbol, valid(10)],
+const distantUnique = struct([
+  ["distant0", valid(0)],
+  ["distant1", valid(1)],
+  ["distant2", valid(2)],
+  ["distant3", valid(3)],
+  ["distant4", valid(4)],
+  ["distant5", valid(5)],
+  ["distant6", valid(6)],
+  ["distant7", valid(7)],
+  ["distant8", valid(8)],
+  ["distant9", valid(9)],
+  ["distant10", valid(10)],
+  ["distant11", valid(11)],
+  ["distant12", valid(12)],
+  ["distant13", valid(13)],
+  ["distant14", valid(14)],
+  ["distant15", valid(15)],
+  ["distant16", valid(16)],
+  ["distant17", valid(17)],
+  ["distant18", valid(18)],
+  ["distant19", valid(19)],
+  ["distant20", valid(20)],
 ]);
+void distantUnique;
 
-const firstTailSymbol = "first-tail";
-// @ts-expect-error the final tail compares keys against the first chunk
+// @ts-expect-error a duplicate pair far into the tuple is rejected
 struct([
-  [firstTailSymbol, valid(0)],
-  ["tail1", valid(1)],
-  ["tail2", valid(2)],
-  ["tail3", valid(3)],
-  ["tail4", valid(4)],
-  ["tail5", valid(5)],
-  ["tail6", valid(6)],
-  ["tail7", valid(7)],
-  ["tail8", valid(8)],
-  ["tail9", valid(9)],
-  [firstTailSymbol, valid(10)],
-]);
-
-const multiChunkSymbol = "multi-chunk";
-// @ts-expect-error Seen must survive more than one full recursive chunk
-struct([
-  [multiChunkSymbol, valid(0)],
-  ["multi1", valid(1)],
-  ["multi2", valid(2)],
-  ["multi3", valid(3)],
-  ["multi4", valid(4)],
-  ["multi5", valid(5)],
-  ["multi6", valid(6)],
-  ["multi7", valid(7)],
-  ["multi8", valid(8)],
-  ["multi9", valid(9)],
-  ["multi10", valid(10)],
-  ["multi11", valid(11)],
-  ["multi12", valid(12)],
-  ["multi13", valid(13)],
-  ["multi14", valid(14)],
-  ["multi15", valid(15)],
-  ["multi16", valid(16)],
-  ["multi17", valid(17)],
-  ["multi18", valid(18)],
-  ["multi19", valid(19)],
-  [multiChunkSymbol, valid(20)],
+  ["distant0", valid(0)],
+  ["distant1", valid(1)],
+  ["distant2", valid(2)],
+  ["distant3", valid(3)],
+  ["distant4", valid(4)],
+  ["distant5", valid(5)],
+  ["distant6", valid(6)],
+  ["distant7", valid(7)],
+  ["distant8", valid(8)],
+  ["distant9", valid(9)],
+  ["distant", valid(10)],
+  ["distant11", valid(11)],
+  ["distant12", valid(12)],
+  ["distant13", valid(13)],
+  ["distant14", valid(14)],
+  ["distant15", valid(15)],
+  ["distant16", valid(16)],
+  ["distant17", valid(17)],
+  ["distant18", valid(18)],
+  ["distant19", valid(19)],
+  ["distant", valid(20)],
 ]);
 
 declare const unionEntries:

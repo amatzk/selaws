@@ -1,5 +1,6 @@
 import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
 import {
+  type IsMutableArray,
   type IsUnion,
   isScalar,
   type Scalar,
@@ -45,7 +46,7 @@ type ExactMembers<Members extends readonly Scalar[]> =
     ? never
     : true extends IsUnion<Members>
       ? SelawsTypeError<"Vocabulary.define() requires a single exact tuple, not a union of arrays.">
-      : Members extends unknown[]
+      : true extends IsMutableArray<Members>
         ? SelawsTypeError<"Vocabulary.define() requires a readonly tuple (pass an array literal or use 'as const').">
         : number extends Members["length"]
           ? SelawsTypeError<"Vocabulary.define() requires a finite tuple, not an open-length array.">

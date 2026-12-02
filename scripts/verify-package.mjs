@@ -476,6 +476,12 @@ if (scaleVariantValue.tag === "case1999") {
   void payload;
 }
 
+// @ts-expect-error a duplicate after every distinct case name is still rejected
+Variant.define(scaleVariantKey, [
+${variantScaleEntries}
+  ["case${scaleEntryCount - 1}", Variant.unit],
+]);
+
 void scaleVariantFirst;
 `,
   );
@@ -555,6 +561,12 @@ const scaleField1999: never = scaleValidationSuccess.field1999;
 
 void scaleField0;
 void scaleField1998;
+// @ts-expect-error a duplicate after every distinct key is still rejected
+Validation.struct([
+${validationScaleEntries}
+  ["field${scaleEntryCount - 1}", Validation.valid(0 as const)],
+]);
+
 void scaleField1999;
 `,
   );
