@@ -1,208 +1,183 @@
 import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
-import {
-  isBigint,
-  isBoolean,
-  isNumber,
-  isScalar,
-  isString,
-  isSymbol,
-  type Scalar,
-  type SingleName,
-  type SingleSymbol,
-} from "./internal/scalar.js";
+import type { Scalar, SingleName, SingleSymbol } from "./internal/scalar.js";
 
 export type { Scalar } from "./internal/scalar.js";
 
-type IdentityMarker = {
-  readonly "~selaws.identity": true;
+/**
+ * A scalar that belongs to one identity.
+ *
+ * `Id` is the declaration's `unique symbol` token type, or the literal string of
+ * an explicitly shared contract. Every identity occupies the same phantom property,
+ * so no value has two of them: distinct identities intersect to `never`.
+ */
+export type Identity<T extends Scalar, Id extends symbol | string> = T & {
+  readonly "~selaws.identity": Id;
 };
 
-/**
- * A scalar carrying one declaration-owned nominal identity.
- *
- * The domain token is the phantom property key itself, so identity belongs to
- * the declaration that owns the token and remains stable across duplicate
- * Selaws installations when the caller shares that same symbol.
- */
-export type Identity<T extends Scalar, Id extends symbol> = T & IdentityKey<Id>;
-
-type IdentityKey<Id extends symbol> = [Id] extends [never]
-  ? never
-  : [Id] extends [SingleSymbol<Id>]
-    ? { readonly [Key in Id]: IdentityMarker }
-    : never;
-
-type LocalIdentityToken<Key extends symbol> =
-  IsAny<Key> extends true
+type LocalToken<Id extends symbol> =
+  IsAny<Id> extends true
     ? never
-    : [Key] extends [SingleSymbol<Key>]
-      ? unknown
-      : SelawsTypeError<"Local identity requires a single unique symbol token. Use identity.shared.* for string contracts.">;
+    : [Id] extends [never]
+      ? never
+      : [Id] extends [SingleSymbol<Id>]
+        ? unknown
+        : SelawsTypeError<"Local identity requires a single unique symbol token. Use Identity.shared.* for string contracts.">;
 
-type SharedIdentityContract<Name extends string> =
-  IsAny<Name> extends true
+type SharedContract<Id extends string> =
+  IsAny<Id> extends true
     ? never
-    : [Name] extends [SingleName<Name>]
-      ? unknown
-      : SelawsTypeError<"Shared identity requires a single literal string contract (e.g. 'domain/UserId@1'). Use identity.* for symbol tokens.">;
+    : [Id] extends [never]
+      ? never
+      : [Id] extends [SingleName<Id>]
+        ? unknown
+        : SelawsTypeError<"Shared identity requires a single literal string contract (e.g. 'domain/UserId@1'). Use Identity.* for symbol tokens.">;
 
-type Mint<T extends Scalar, Id extends symbol> = <Value extends T>(
-  value: Value,
-) => Identity<Value, Id>;
+type Predicate<T> = (this: void, value: T) => boolean;
 
-/**
- * Defines an owner-scoped formation boundary for one nominal identity.
- *
- * Supplies a private `mint` function to `build` so the declaring module can
- * expose custom parsing/normalization instead of a raw scalar factory.
- */
-export function defineIdentity<T extends Scalar>() {
-  return function define<const Id extends symbol, Api>(
-    token: Id & LocalIdentityToken<Id>,
-    build: (mint: Mint<T, Id>) => Api,
-  ): Api {
-    if (typeof token !== "symbol") {
-      throw new TypeError("Local identity declarations require a symbol token.");
-    }
-
-    if (typeof build !== "function") {
-      throw new TypeError("Identity declaration builders must be functions.");
-    }
-
-    const mint = <Value extends T>(value: Value): Identity<Value, Id> => {
-      if (!isScalar(value)) {
-        throw new TypeError("Identity formation values must be scalars.");
-      }
-
-      return value as Identity<Value, Id>;
-    };
-
-    return build(mint);
-  };
+// A type guard narrows the declared carrier; any other predicate leaves it whole. The
+// predicate alone decides, so an expected type cannot claim a guard that does not run.
+// A guard for another identity leaves it whole too: no value has both, yet it accepts some.
+type Guarded<T, P, Id> = { by: P } extends {
+  by(this: void, value: unknown): value is infer Carrier;
 }
+  ? [P] extends [(this: void, value: infer Input) => boolean]
+    ? [Exclude<T, Input>] extends [never]
+      ? unknown extends Carrier
+        ? T
+        : [Identified<Carrier>] extends [{ readonly "~selaws.identity": Id }]
+          ? [Carrier] extends [T]
+            ? Carrier
+            : Formed<T, Carrier>
+          : T
+      : T
+    : T
+  : T;
 
-type SharedIdentity<T extends Scalar, Name extends string> = T & {
-  readonly [Key in `~selaws.identity:${Name}`]: true;
-};
+/**
+ * The part of an input type `V` that is a `T`, or `T` itself for any and unknown.
+ *
+ * While `V` is generic every branch still implies `V` (a conditional's true branch
+ * constrains its checked type), so generic callers keep their input type. An input
+ * already within `T` is returned as itself, which keeps its alias nameable in emit.
+ */
+type Formed<T, V> = [T] extends [V]
+  ? unknown extends V
+    ? T
+    : Extract<T, V>
+  : [V] extends [T]
+    ? V
+    : (T & V) | Extract<V, T> | Extract<T, V>;
 
-type Predicate<T> = (value: T) => boolean;
-
-type IdentityDeclarationProperty = "~selaws.identity.declaration";
-
-type LocalIdentityDeclaration<T extends Scalar, Key extends symbol> = Readonly<{
-  kind: "local";
-  carrier: T;
-  key: Key;
-}>;
-
-type SharedIdentityDeclaration<T extends Scalar, Name extends string> = Readonly<{
-  kind: "shared";
-  carrier: T;
-  name: Name;
-}>;
-
-type IdentityDeclarationOf<Domain> = IdentityDeclarationProperty extends keyof Domain
-  ? Domain extends {
-      readonly "~selaws.identity.declaration"?: infer Declaration;
-    }
-    ? Exclude<Declaration, undefined>
+// The union members that have an identity. NoInfer<A | B> is one member and does not
+// distribute, so each member is read out of it first.
+type Identified<Value> = Value extends unknown
+  ? [Value] extends [infer Whole | null]
+    ? Extract<Whole, { readonly "~selaws.identity": unknown }>
     : never
   : never;
 
-export interface LocalOpenIdentity<T extends Scalar, Key extends symbol> {
-  readonly "~selaws.identity.declaration"?: LocalIdentityDeclaration<T, Key>;
-  <Value extends T>(value: Value): Identity<Value, Key>;
-  (value: unknown): Identity<T, Key> | undefined;
+// unknown admits the input; forming a second identity would launder the first one.
+// Inferring Whole keeps a type parameter unresolved; its constraint would admit it.
+type Unidentified<Value, Id> = [Value] extends [infer Whole | null]
+  ? [Identified<Whole>] extends [{ readonly "~selaws.identity": Id }]
+    ? unknown
+    : SelawsTypeError<"The input must not already have another identity, and a type parameter might. Pass it as its carrier type, such as string.">
+  : never;
+
+// Not a constraint on V: inference would drop a narrowed type parameter that fails it,
+// and the parameter's own identity with it.
+type Carried<T, V> = [V] extends [T]
+  ? unknown
+  : SelawsTypeError<"A total formation accepts only its carrier type. Declare a predicate to form from any input.">;
+
+type Declared<Declaration> =
+  IsAny<Declaration> extends true
+    ? never
+    : "~selaws.identity.declaration" extends keyof Declaration
+      ? Extract<
+          Declaration["~selaws.identity.declaration"],
+          { readonly "~selaws.identity": unknown }
+        >
+      : never;
+
+// Inferred, not indexed, so that it resolves in generic code.
+type BrandOf<Declaration> = Declaration extends {
+  readonly "~selaws.identity.declaration"?: {
+    readonly "~selaws.identity": infer Brand;
+  };
 }
+  ? Brand
+  : never;
 
-export interface LocalCheckedIdentity<T extends Scalar, Key extends symbol> {
-  readonly "~selaws.identity.declaration"?: LocalIdentityDeclaration<T, Key>;
-  <Value extends T>(value: Value): Identity<Value, Key> | undefined;
-  (value: unknown): Identity<T, Key> | undefined;
-}
+type LocalIdentityFactory<T extends Scalar> = {
+  /** Declares a total formation: every value of the carrier is admitted. */
+  <const Id extends symbol>(
+    this: void,
+    token: Id & LocalToken<Id>,
+  ): Identity.Open<T, Id>;
 
-export interface SharedOpenIdentity<T extends Scalar, Name extends string> {
-  readonly "~selaws.identity.declaration"?: SharedIdentityDeclaration<T, Name>;
-  <Value extends T>(value: Value): SharedIdentity<Value, Name>;
-  (value: unknown): SharedIdentity<T, Name> | undefined;
-}
+  /** Declares a checked formation; `predicate` accepts by returning exactly `true`. */
+  <const Id extends symbol, P extends Predicate<T>>(
+    this: void,
+    token: Id & LocalToken<Id>,
+    predicate: P,
+  ): Identity.Checked<Guarded<T, P, Id>, Id>;
+};
 
-export interface SharedCheckedIdentity<T extends Scalar, Name extends string> {
-  readonly "~selaws.identity.declaration"?: SharedIdentityDeclaration<T, Name>;
-  <Value extends T>(value: Value): SharedIdentity<Value, Name> | undefined;
-  (value: unknown): SharedIdentity<T, Name> | undefined;
-}
+type SharedIdentityFactory<T extends Scalar> = {
+  /** Declares a total formation: every value of the carrier is admitted. */
+  <const Id extends string>(
+    this: void,
+    contract: Id & SharedContract<Id>,
+  ): Identity.Open<T, Id>;
 
-interface LocalIdentityFactory<T extends Scalar> {
-  /**
-   * Declares an open local identity owned by a caller `unique symbol`.
-   * Returns the original primitive unchanged; `unknown` inputs check scalar kind.
-   */
-  <const Key extends symbol>(
-    key: Key & LocalIdentityToken<Key>,
-  ): LocalOpenIdentity<T, Key>;
+  /** Declares a checked formation; `predicate` accepts by returning exactly `true`. */
+  <const Id extends string, P extends Predicate<T>>(
+    this: void,
+    contract: Id & SharedContract<Id>,
+    predicate: P,
+  ): Identity.Checked<Guarded<T, P, Id>, Id>;
+};
 
-  /**
-   * Declares a checked local identity owned by a caller `unique symbol`.
-   * Returns the original primitive when `predicate` passes, or `undefined`.
-   */
-  <const Key extends symbol>(
-    key: Key & LocalIdentityToken<Key>,
-    predicate: Predicate<T>,
-  ): LocalCheckedIdentity<T, Key>;
-}
-
-interface SharedIdentityFactory<T extends Scalar> {
-  /**
-   * Declares an open shared identity using a literal string interoperability contract.
-   * Use only when independent packages intentionally share structural identity.
-   */
-  <const Name extends string>(
-    contract: Name & SharedIdentityContract<Name>,
-  ): SharedOpenIdentity<T, Name>;
-
-  /**
-   * Declares a checked shared identity using a literal string contract and predicate.
-   */
-  <const Name extends string>(
-    contract: Name & SharedIdentityContract<Name>,
-    predicate: Predicate<T>,
-  ): SharedCheckedIdentity<T, Name>;
-}
-
-const makeIdentity =
-  <T extends Scalar>(
-    isCarrier: (value: unknown) => value is T,
-    expectedTokenKind: "string" | "symbol",
-  ) =>
-  (token: unknown, predicate?: Predicate<T>) => {
-    if (typeof token !== expectedTokenKind) {
+const formation =
+  <T extends Scalar>(carrier: string, tokenKind: "string" | "symbol") =>
+  (token: unknown, ...condition: readonly unknown[]) => {
+    if (typeof token !== tokenKind) {
       throw new TypeError(
-        expectedTokenKind === "symbol"
+        tokenKind === "symbol"
           ? "Local identity declarations require a symbol token."
           : "Shared identity declarations require a string contract.",
       );
     }
 
-    if (predicate !== undefined && typeof predicate !== "function") {
+    // Arity, not value: an explicitly passed undefined is a broken predicate.
+    if (condition.length === 0) {
+      return (value: unknown) => {
+        if (typeof value !== carrier) {
+          throw new TypeError(`Identity formation value must be a ${carrier}.`);
+        }
+
+        return value;
+      };
+    }
+
+    const predicate = condition[0];
+
+    if (typeof predicate !== "function") {
       throw new TypeError("Identity predicates must be functions.");
     }
 
+    const accepts = predicate as (this: void, value: T) => unknown;
+
     return (value: unknown) =>
-      isCarrier(value) && (predicate === undefined || predicate(value))
-        ? value
-        : undefined;
+      typeof value === carrier && accepts(value as T) === true ? value : undefined;
   };
 
-const localIdentityFactory = <T extends Scalar>(
-  isCarrier: (value: unknown) => value is T,
-): LocalIdentityFactory<T> =>
-  makeIdentity(isCarrier, "symbol") as unknown as LocalIdentityFactory<T>;
+const local = <T extends Scalar>(carrier: string): LocalIdentityFactory<T> =>
+  formation<T>(carrier, "symbol") as unknown as LocalIdentityFactory<T>;
 
-const sharedIdentityFactory = <T extends Scalar>(
-  isCarrier: (value: unknown) => value is T,
-): SharedIdentityFactory<T> =>
-  makeIdentity(isCarrier, "string") as unknown as SharedIdentityFactory<T>;
+const contract = <T extends Scalar>(carrier: string): SharedIdentityFactory<T> =>
+  formation<T>(carrier, "string") as unknown as SharedIdentityFactory<T>;
 
 type SharedIdentityFacade = Readonly<{
   bigint: SharedIdentityFactory<bigint>;
@@ -215,53 +190,69 @@ type SharedIdentityFacade = Readonly<{
 type IdentityFacade = Readonly<{
   bigint: LocalIdentityFactory<bigint>;
   boolean: LocalIdentityFactory<boolean>;
-  define: typeof defineIdentity;
   number: LocalIdentityFactory<number>;
   shared: SharedIdentityFacade;
   string: LocalIdentityFactory<string>;
   symbol: LocalIdentityFactory<symbol>;
 }>;
 
-const shared: SharedIdentityFacade = Object.freeze({
-  bigint: sharedIdentityFactory(isBigint),
-  boolean: sharedIdentityFactory(isBoolean),
-  number: sharedIdentityFactory(isNumber),
-  string: sharedIdentityFactory(isString),
-  symbol: sharedIdentityFactory(isSymbol),
-});
-
 /**
  * Scalar identity formation.
  *
- * Local factories (`identity.string`, etc.) require a caller-owned `unique symbol`
- * token; use `identity.shared.*` for explicit cross-package string contracts.
- * Formation returns the original primitive without wrapper objects.
+ * Local factories (`Identity.string`, etc.) require a caller-owned `unique symbol`
+ * token; use `Identity.shared.*` for explicit cross-package string contracts.
+ * Without a predicate, formation is total on its carrier; with one, it accepts any
+ * input and returns `undefined` on rejection. The original primitive is returned.
  *
  * @example
  * ```ts
  * const userIdKey: unique symbol = Symbol("UserId");
- * const UserId = identity.string(userIdKey);
- * type UserId = identity.Value<typeof UserId>;
+ * const UserId = Identity.string(userIdKey);
+ * type UserId = Identity.Value<typeof UserId>;
  * ```
  */
-export const identity: IdentityFacade = Object.freeze({
-  bigint: localIdentityFactory(isBigint),
-  boolean: localIdentityFactory(isBoolean),
-  define: defineIdentity,
-  number: localIdentityFactory(isNumber),
-  shared,
-  string: localIdentityFactory(isString),
-  symbol: localIdentityFactory(isSymbol),
+export const Identity: IdentityFacade = Object.freeze({
+  bigint: local<bigint>("bigint"),
+  boolean: local<boolean>("boolean"),
+  number: local<number>("number"),
+  shared: Object.freeze({
+    bigint: contract<bigint>("bigint"),
+    boolean: contract<boolean>("boolean"),
+    number: contract<number>("number"),
+    string: contract<string>("string"),
+    symbol: contract<symbol>("symbol"),
+  }),
+  string: local<string>("string"),
+  symbol: local<symbol>("symbol"),
 });
 
-export namespace identity {
-  /** Extracts the scalar identity value type produced by an identity declaration. */
-  export type Value<Domain> =
-    IdentityDeclarationOf<Domain> extends infer Declaration
-      ? Declaration extends LocalIdentityDeclaration<infer T, infer Key>
-        ? Identity<T, Key>
-        : Declaration extends SharedIdentityDeclaration<infer T, infer Name>
-          ? SharedIdentity<T, Name>
-          : never
-      : never;
+export namespace Identity {
+  // One call signature each: with overloads, assignability erases type parameters to
+  // any and would admit a checked formation where an open one is required.
+  /** Total formation: accepts exactly its carrier; a violated carrier type throws. */
+  export type Open<T extends Scalar, Id extends symbol | string> = {
+    readonly "~selaws.identity.declaration"?: Identity<T, Id>;
+    // A wider carrier would promise a total formation of values that throw.
+    readonly "~selaws.identity.carrier"?: (this: void, carrier: T) => void;
+    <const V>(
+      this: void,
+      value: V & Carried<T, V> & Unidentified<V, Id>,
+    ): Identity<Formed<T, V>, Id>;
+  };
+
+  /** Partial formation: accepts any input; a rejected input is `undefined`. */
+  export type Checked<T extends Scalar, Id extends symbol | string> = {
+    readonly "~selaws.identity.declaration"?: Identity<T, Id>;
+    <const V>(
+      this: void,
+      value: V & Unidentified<V, Id>,
+    ): Identity<Formed<T, V>, Id> | undefined;
+  };
+
+  // The intersection repeats the brand to form a new type, which keeps the user's alias:
+  // a consumer's declarations and error messages name it instead of the private token.
+  /** The identity-bearing scalar formed by an identity declaration. */
+  export type Value<Declaration> = Declared<Declaration> & {
+    readonly "~selaws.identity": BrandOf<Declaration>;
+  };
 }

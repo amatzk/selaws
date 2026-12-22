@@ -7,8 +7,7 @@ error value should stop the current dependent path.
 
 ```ts
 type Result<T, E> =
-  | Readonly<{ ok: true; value: T }>
-  | Readonly<{ ok: false; error: E }>;
+  Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; error: E }>;
 ```
 
 Constructors preserve the impossible generic axis as `never`.
@@ -24,6 +23,10 @@ Constructors preserve the impossible generic axis as `never`.
 `orElse` recovers from Err.
 
 `flatten` removes one explicit nested Result layer.
+
+`unwrapOr` returns Ok or an eager fallback.
+
+`unwrapOrElse` returns Ok or evaluates a lazy fallback from the Err value.
 
 ```ts
 const user = await loadUser(userId);
@@ -42,24 +45,16 @@ It is also the boundary for side-effect-only observation; Result does not add
 observer callbacks that return the unchanged carrier.
 
 `Result.all` inspects already-materialized inputs in order and returns the
-first Err object itself. Complete success preserves tuple positions. Typed
-input arrays must be readonly so array covariance cannot replace a Result with
-one carrying a different success or error type before the call. The output
-contains only positional values. Typed inputs with additional array properties
-are rejected; those properties are not collected.
+first Err object itself. Complete success preserves tuple positions. The output
+contains only positional values: other properties of an input array are not
+collected, and because TypeScript cannot list the positions of such an array, its
+output type is an array of the element type.
 
 ## Match elimination
 
-Result's Match branch universe is exactly Ok and Err.
-
-`Result.match` conforms to the shared [Match law](./match.md). Typed
-elimination requires both branches even when the input is narrowed. Ok passes
-the success value; Err passes the recoverable error value.
-
-Result owns recoverable success/failure meaning. Match requires the selected
-branch to be an own data-function property, does not consult accessors or
-prototypes, and does not capture a handler throw, await a handler Promise, or
-provide the handler object as `this`.
+Result's Match branch universe is `Ok` (passes the success value) and `Err`
+(passes the recoverable error value). `Result.match` conforms to the shared
+[Match law](./match.md).
 
 ## Target-owned conversions
 
@@ -85,18 +80,28 @@ const parsed = attempt(
 );
 ```
 
+A thunk whose return type has a visible callable `then` is rejected statically; a type
+such as `unknown` hides one and leaves it to the runtime check below. An unconstrained
+type parameter is rejected too, because it may be a Promise, so generic code captures a wrapper and projects it:
+
+```ts
+const decode = <T>(read: (text: string) => T, text: string): Result<T, string> =>
+  Result.map(
+    Result.attempt(() => ({ value: read(text) }), String),
+    ({ value }) => value,
+  );
+```
+
 The caller supplies an `unknown -> E` mapper. A returned Result or other
 ordinary value is success data; capture does not flatten it.
 
-After `read()` returns normally, `attempt` observes the returned value's
-`then` property once for non-null object and function values. A callable
-`then` violates the synchronous boundary and raises
-`TypeError("attempt() expects a synchronous thunk.")`.
+After `read()` returns normally, `attempt` reads the returned value's `then` property
+once. A callable `then` violates the synchronous boundary and raises
+`TypeError("attempt() expects a synchronous thunk.")`. The returned Promise is not
+observed, so its own rejection stays unhandled.
 
-If that property observation itself throws, `attempt` raises a distinct
-`TypeError` stating that synchronous completion could not be established and
-retains the original thrown value as its `cause`. Neither synchronous
-contract error is passed to the caller's thrown-value mapper.
+If that read itself throws, what it throws stays abrupt. The caller's thrown-value
+mapper receives neither.
 
 This observation establishes only the returned value's state at that boundary;
 it does not guarantee that a mutable object, accessor, or Proxy cannot become
@@ -115,31 +120,17 @@ Mapper throws and ordinary Result callback throws remain abrupt.
 
 ## Composition boundary
 
-Dependent Result composition uses ordinary JavaScript control flow or the
-data-level `andThen` combinator.
-
-Result does not define a generator protocol, asynchronous control runtime,
-implicit early-return syntax, scheduler, retry policy, or cancellation model.
-
-There is no `AsyncResult` alias; the canonical type remains
-`Promise<Result<T, E>>`.
-
-For asynchronous work, Promise remains the scheduling and awaiting owner:
-
-```ts
-const user = await loadUser(userId);
-
-if (!user.ok) {
-  return user;
-}
-
-return loadAccount(user.value.accountId);
-```
+Dependent Result composition uses ordinary JavaScript control flow or
+`andThen`. Async scheduling and awaiting remain owned by native `Promise`
+(`Promise<Result<T, E>>`); see [SEMANTICS.md §8](../SEMANTICS.md#8-async-law).
 
 ## Recoverable-to-abrupt boundary
 
-`orThrow(result, mapErrorToThrowable)` returns Ok and explicitly maps Err to a
-thrown JavaScript value.
+An Err does not throw merely because it exists. A caller that owns an abrupt
+boundary throws explicitly:
 
-This boundary is intentional and visible; an Err does not throw merely because
-it exists.
+```ts
+const user = Result.unwrapOrElse(loaded, (error) => {
+  throw new Error("user unavailable", { cause: error });
+});
+```

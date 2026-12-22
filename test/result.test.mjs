@@ -13,11 +13,10 @@ import {
   match,
   ok,
   orElse,
-  orThrow,
   Result,
   unwrapOr,
   unwrapOrElse,
-} from "../dist/result/index.js";
+} from "../dist/result.js";
 
 test("constructors produce structural, unfrozen data", () => {
   const success = ok(1);
@@ -167,6 +166,16 @@ test("attempt captures only its explicit abrupt boundary", () => {
     (caught) => caught === mapperFailure,
   );
 
+  for (const value of [undefined, null, 0, "", false, 1n, Symbol("value")]) {
+    assert.deepEqual(
+      attempt(
+        () => value,
+        () => assert.fail(),
+      ),
+      ok(value),
+    );
+  }
+
   let mapperCalls = 0;
   const thenKey = ["th", "en"].join("");
   assert.throws(
@@ -246,9 +255,7 @@ test("attempt captures only its explicit abrupt boundary", () => {
   );
   assert.equal(mapperCalls, 0);
 
-  const observationMessage =
-    "attempt() could not establish synchronous completion because reading the returned value's then property threw.";
-
+  // Reading then is ordinary JavaScript, so what it throws stays as thrown.
   const ownGetterFailure = Symbol("own getter");
   let ownGetterReads = 0;
   const throwingOwnGetter = {};
@@ -267,10 +274,7 @@ test("attempt captures only its explicit abrupt boundary", () => {
           return "mapped";
         },
       ),
-    (caught) =>
-      caught instanceof TypeError &&
-      caught.message === observationMessage &&
-      caught.cause === ownGetterFailure,
+    (caught) => caught === ownGetterFailure,
   );
   assert.equal(ownGetterReads, 1);
   assert.equal(mapperCalls, 0);
@@ -294,10 +298,7 @@ test("attempt captures only its explicit abrupt boundary", () => {
           return "mapped";
         },
       ),
-    (caught) =>
-      caught instanceof TypeError &&
-      caught.message === observationMessage &&
-      caught.cause === inheritedGetterFailure,
+    (caught) => caught === inheritedGetterFailure,
   );
   assert.equal(inheritedGetterReads, 1);
   assert.equal(mapperCalls, 0);
@@ -325,10 +326,7 @@ test("attempt captures only its explicit abrupt boundary", () => {
           return "mapped";
         },
       ),
-    (caught) =>
-      caught instanceof TypeError &&
-      caught.message === observationMessage &&
-      caught.cause === proxyGetFailure,
+    (caught) => caught === proxyGetFailure,
   );
   assert.equal(proxyGetReads, 1);
   assert.equal(mapperCalls, 0);
@@ -431,15 +429,25 @@ test("attemptAsync captures invocation throws and Promise rejection", async () =
   assert.equal(mappedAssimilation, 1);
 });
 
-test("orThrow is the explicit recoverable-to-abrupt adapter", () => {
-  assert.equal(
-    orThrow(ok(3), () => new Error("unused")),
-    3,
-  );
-
+test("unwrapOrElse turns a recoverable error into a thrown one", () => {
   const marker = new Error("mapped");
+  const orThrow = (result) =>
+    unwrapOrElse(result, (error) => {
+      assert.equal(error, "bad");
+      throw marker;
+    });
+  assert.equal(orThrow(ok(3)), 3);
   assert.throws(
-    () => orThrow(err("bad"), () => marker),
+    () => orThrow(err("bad")),
     (caught) => caught === marker,
   );
+});
+
+test("attemptAsync maps any rejection reason and does not await the mapper", async () => {
+  const mapped = Promise.resolve("later");
+  const out = await attemptAsync(
+    () => Promise.reject(undefined),
+    () => mapped,
+  );
+  assert.strictEqual(out.error, mapped);
 });

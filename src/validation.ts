@@ -1,75 +1,155 @@
-import type { CallbackResult } from "./internal/callback.js";
 import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
-import { ownMatchHandler } from "./internal/match.js";
-import type { PositionArrayInput } from "./internal/position-array.js";
 import type { IsMutableArray, IsUnion, SingleName } from "./internal/scalar.js";
 import type { Option } from "./option.js";
-import type { Result } from "./result/index.js";
+import type { Result } from "./result.js";
 
-/** Non-empty ordered Validation issues. */
-export type ValidationIssues<E> = readonly [E, ...E[]];
+// Unexported here so that consumer declarations inline it instead of naming a private module.
+type Same<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** A successful Validation value. */
-export type Valid<T> = Readonly<{
-  valid: true;
-  value: T;
-}>;
+// Names a type without inferring to it, yet still distributes once it is known, which NoInfer does not.
+type Held<T> = [T][T extends unknown ? 0 : never];
 
-/** One-or-more accumulated Validation issues. */
-export type Invalid<E> = Readonly<{
-  valid: false;
-  issues: ValidationIssues<E>;
-}>;
+// Never. It only gives the caller's expected type a path to T, so literals keep their
+// context. X | ExpectedPath<T> is X itself, which keeps the user's alias.
+type ExpectedPath<T> = [T] extends [never] ? T : never;
+
+// Beside inferred signatures in a condition, it settles the condition at once. A generic
+// function passed inside generic code cannot be instantiated later.
+type AnyCallback = (...args: never) => unknown;
+
+// Every member of a union of callbacks, because inference may settle on one; never for one callback.
+type UnionResult<Callback, Member = Callback> = Member extends
+  | ((...args: never) => infer R)
+  | AnyCallback
+  ? Same<Callback, Member> extends true
+    ? never
+    : R
+  : never;
+
+/**
+ * The returns that inference drops from a callback; never for one signature.
+ *
+ * Inference reads only the last overload, while a call may select an earlier
+ * one. Missing overloads repeat the first, so equal slots mean one signature and
+ * a distinct second slot means earlier overloads may be out of view.
+ */
+type Returns<Callback, Sole = UnionResult<Callback>> = Callback extends
+  | {
+      (...args: infer A1): infer R1;
+      (...args: infer A2): infer R2;
+      (...args: infer A3): infer R3;
+      (...args: infer A4): infer R4;
+      (...args: infer A5): infer R5;
+      (...args: infer A6): infer R6;
+      (...args: infer A7): infer R7;
+      (...args: infer A8): infer R8;
+    }
+  | AnyCallback
+  ? Same<
+      [A1, A2, A3, A4, A5, A6, A7, R1, R2, R3, R4, R5, R6, R7],
+      [A8, A8, A8, A8, A8, A8, A8, R8, R8, R8, R8, R8, R8, R8]
+    > extends true
+    ? Sole
+    : Same<[A1, R1], [A2, R2]> extends true
+      ? R1 | R2 | R3 | R4 | R5 | R6 | R7 | R8
+      : unknown
+  : never;
+
+// Held, so that an expected type never becomes a candidate for the callback itself.
+type OverloadResult<Callback> = Returns<Held<Callback>>;
+
+// Checking a callback's body reads this type before T is inferred. TypeScript marks such a
+// T so that nothing is inferred from it, but a union of marked members alone becomes a plain
+// never, which it would infer. A reference to an interface carries the mark. This one has no
+// value, and hides Object's members, which would give a returned toString() a context.
+interface Unresolved<T> extends Readonly<Record<keyof typeof Object.prototype, never>> {
+  readonly "~selaws.unresolved": T;
+}
+
+type Pending<T> = [T] extends [never] ? Unresolved<T> : never;
+
+// What a callback may return: U, and the returns that inference drops from it.
+type CallbackReturn<U, Callback> = U | OverloadResult<Callback> | Pending<U>;
 
 /** Valid data or a non-empty ordered issue collection. */
-export type Validation<T, E> = Valid<T> | Invalid<E>;
+export type Validation<T, E> = Validation.Valid<T> | Validation.Invalid<E>;
 
-/** Extracts the successful value type from a Validation union. */
-export type ValidationValue<V> = V extends Valid<infer T> ? T : never;
+/**
+ * Gives an inline carrier the literal context of the caller's expected type. No
+ * value inhabits it, so every argument is checked against, and inferred to, the
+ * carrier parameter beside it.
+ */
+type Context<T, E> =
+  | { readonly valid: true; readonly value: T; readonly "~selaws.context": never }
+  | {
+      readonly valid: false;
+      readonly issues: readonly [E, ...E[]];
+      readonly "~selaws.context": never;
+    };
 
-/** Extracts one issue type from a Validation union. */
-export type ValidationIssue<V> = V extends Invalid<infer E> ? E : never;
+// NoInfer<A | B> does not distribute, so neither member matches; read them apart.
+type UnblockedValue<V> = [V] extends [infer Member | null]
+  ? Member extends Readonly<{ valid: infer Tag; value: infer T }>
+    ? true extends Tag
+      ? T
+      : never
+    : never
+  : never;
 
-type ValidationValues<V extends readonly Validation<unknown, unknown>[]> = {
-  [K in keyof V]: ValidationValue<V[K]>;
-};
+type UnblockedIssue<V> = [V] extends [infer Member | null]
+  ? Member extends Readonly<{
+      valid: infer Tag;
+      issues: readonly [infer E, ...(infer E)[]];
+    }>
+    ? false extends Tag
+      ? E
+      : never
+    : never
+  : never;
 
-type ValidationStructKey = string | symbol;
+// Position types only: a homomorphic map over an array that carries extra
+// properties would otherwise degrade its elements to any. Members is the tuple
+// without a NoInfer around it.
+type ValidationValues<Carriers extends readonly unknown[]> = [Carriers] extends [
+  infer Members | null,
+]
+  ? Members extends readonly unknown[]
+    ? readonly [...Members] extends infer Positions extends readonly unknown[]
+      ? { readonly [Index in keyof Positions]: Validation.Value<Positions[Index]> }
+      : never
+    : never
+  : never;
+
 type ValidationStructEntry = readonly [
-  key: ValidationStructKey,
+  key: string,
   validation: Validation<unknown, unknown>,
 ];
 
-type StructKey<Entry> = Entry extends readonly [
-  infer Key extends ValidationStructKey,
-  Validation<unknown, unknown>,
-]
+type StructKey<Entry> = Entry extends readonly [infer Key extends string, unknown]
   ? Key
   : never;
 
-type StructValidation<Entry> = Entry extends readonly [
-  ValidationStructKey,
-  infer V extends Validation<unknown, unknown>,
-]
-  ? V
-  : never;
+type StructValidation<Entry> = Entry extends readonly [string, infer V] ? V : never;
 
 type InvalidStructEntry<Entries extends readonly ValidationStructEntry[]> = {
   [Index in keyof Entries]: Entries[Index] extends readonly [
-    infer Key extends ValidationStructKey,
-    Validation<unknown, unknown>,
+    infer Key extends string,
+    unknown,
   ]
-    ? [Key] extends [string]
-      ? [Key] extends [SingleName<Key & string>]
-        ? never
-        : Index
-      : Index
+    ? IsAny<Key> extends true
+      ? Index
+      : [Key] extends [never]
+        ? Index
+        : [Key] extends [SingleName<Key>]
+          ? never
+          : Index
     : Index;
 }[number];
 
 type StructKeyPositions<Entries extends readonly ValidationStructEntry[]> = {
   [Index in keyof Entries as Index extends `${number}`
-    ? StructKey<Entries[Index]> & string
+    ? StructKey<Entries[Index]>
     : never]: Index;
 };
 
@@ -79,7 +159,7 @@ type DuplicateStructKey<
   Positions extends Readonly<Record<string, unknown>> = StructKeyPositions<Entries>,
 > = {
   [Index in keyof Entries]: Index extends `${number}`
-    ? [Positions[StructKey<Entries[Index]> & string]] extends [Index]
+    ? [Positions[StructKey<Entries[Index]>]] extends [Index]
       ? never
       : Index
     : never;
@@ -88,95 +168,31 @@ type DuplicateStructKey<
 type ClosedStructEntries<Entries extends readonly ValidationStructEntry[]> =
   IsAny<Entries> extends true
     ? never
-    : true extends IsUnion<Entries>
-      ? SelawsTypeError<"Validation.struct() requires a single exact tuple of [key, Validation] pairs, not a union.">
-      : true extends IsMutableArray<Entries>
-        ? SelawsTypeError<"Validation.struct() requires a readonly outer tuple of [key, Validation] pairs (use 'as const' for prebuilt arrays).">
-        : true extends IsMutableArray<Entries[number]>
-          ? SelawsTypeError<"Validation.struct() requires readonly [key, Validation] pairs (use 'as const' for prebuilt entries).">
-          : number extends Entries["length"]
-            ? SelawsTypeError<"Validation.struct() expects a finite readonly tuple of [key, Validation] pairs (not a plain object or open-length array).">
-            : [InvalidStructEntry<Entries>] extends [never]
-              ? [DuplicateStructKey<Entries>] extends [never]
-                ? unknown
-                : SelawsTypeError<"Validation.struct() keys must be unique.">
-              : SelawsTypeError<"Validation.struct() keys must be single raw literal strings (no unions, broad strings, symbols, enums, or branded keys).">;
+    : [Entries] extends [never]
+      ? never
+      : true extends IsUnion<Entries>
+        ? SelawsTypeError<"Validation.struct() requires a single exact tuple of [key, Validation] pairs, not a union.">
+        : true extends IsMutableArray<Entries>
+          ? SelawsTypeError<"Validation.struct() requires a readonly outer tuple of [key, Validation] pairs (use 'as const' for prebuilt arrays).">
+          : true extends IsMutableArray<Entries[number]>
+            ? SelawsTypeError<"Validation.struct() requires readonly [key, Validation] pairs (use 'as const' for prebuilt entries).">
+            : number extends [...Entries]["length"]
+              ? SelawsTypeError<"Validation.struct() expects a finite readonly tuple of [key, Validation] pairs (not a plain object, open-length array, or an array with extra properties).">
+              : [InvalidStructEntry<Entries>] extends [never]
+                ? [DuplicateStructKey<Entries>] extends [never]
+                  ? unknown
+                  : SelawsTypeError<"Validation.struct() keys must be unique.">
+                : SelawsTypeError<"Validation.struct() keys must be single raw literal strings (no unions, broad strings, enums, or branded keys).">;
 
 type ValidationStructValues<Entries extends readonly ValidationStructEntry[]> =
   Readonly<{
-    [Entry in Entries[number] as StructKey<Entry>]: ValidationValue<
+    [Entry in Entries[number] as StructKey<Entry>]: Validation.Value<
       StructValidation<Entry>
     >;
   }>;
 
 type ValidationStructIssue<Entries extends readonly ValidationStructEntry[]> =
-  ValidationIssue<StructValidation<Entries[number]>>;
-
-const isObjectLike = (value: unknown): value is object =>
-  (typeof value === "object" || typeof value === "function") && value !== null;
-
-type ValidationSnapshot =
-  | Readonly<{ valid: true; value: unknown }>
-  | Readonly<{ valid: false; issues: readonly unknown[] }>;
-
-const readValidationValue = (value: unknown): ValidationSnapshot | undefined => {
-  if (!isObjectLike(value) || !Object.hasOwn(value, "valid")) {
-    return undefined;
-  }
-
-  const valid = (value as { readonly valid?: unknown }).valid;
-
-  if (valid === true) {
-    if (!Object.hasOwn(value, "value")) {
-      return undefined;
-    }
-
-    return {
-      valid: true,
-      value: (value as { readonly value?: unknown }).value,
-    };
-  }
-
-  if (valid === false) {
-    if (!Object.hasOwn(value, "issues")) {
-      return undefined;
-    }
-
-    const issues = (value as { readonly issues?: unknown }).issues;
-    if (!Array.isArray(issues)) {
-      return undefined;
-    }
-
-    const length = issues.length;
-    if (length === 0) {
-      return undefined;
-    }
-
-    const snapshot: unknown[] = [];
-
-    for (let index = 0; index < length; index += 1) {
-      if (!Object.hasOwn(issues, index)) {
-        return undefined;
-      }
-      snapshot.push(issues[index]);
-    }
-
-    return {
-      issues: snapshot,
-      valid: false,
-    };
-  }
-
-  return undefined;
-};
-
-const appendIssues = (target: unknown[], issues: readonly unknown[]): void => {
-  const length = issues.length;
-
-  for (let index = 0; index < length; index += 1) {
-    target.push(issues[index]);
-  }
-};
+  Validation.Issue<StructValidation<Entries[number]>>;
 
 /** Constructs a successful Validation and preserves the issue axis as never. */
 export const valid = <T>(value: T): Validation<T, never> => ({
@@ -185,128 +201,145 @@ export const valid = <T>(value: T): Validation<T, never> => ({
 });
 
 /** Constructs an Invalid with at least one issue and preserves issue order. */
-export const invalid = <const E extends readonly [unknown, ...unknown[]]>(
-  ...issues: E
-): Validation<never, E[number]> => {
+export const invalid = <C, I extends readonly [C, ...C[]] = readonly [C, ...C[]]>(
+  ...issues: I
+): Validation<never, I[number] | ExpectedPath<C>> => {
   if (issues.length === 0) {
     throw new TypeError("Validation.invalid() expects at least one issue.");
   }
 
-  return {
-    issues,
-    valid: false,
-  };
+  return { issues, valid: false };
 };
-
-/** Narrows a Validation to Valid. */
-export const isValid = <T, E>(validation: Validation<T, E>): validation is Valid<T> =>
-  validation.valid;
-
-/** Narrows a Validation to Invalid. */
-export const isInvalid = <T, E>(
-  validation: Validation<T, E>,
-): validation is Invalid<E> => !validation.valid;
 
 /** Eliminates a Validation under the shared Match law. */
 export const match = <
   T,
   E,
-  ValidHandler extends (this: void, value: NoInfer<T>) => unknown,
-  InvalidHandler extends (this: void, issues: ValidationIssues<NoInfer<E>>) => unknown,
+  A,
+  B,
+  ValidHandler = unknown,
+  InvalidHandler = unknown,
+  C extends Validation<unknown, unknown> = Validation<T, E>,
 >(
-  validation: Validation<T, E>,
+  validation: C | Context<NoInfer<T>, NoInfer<E>>,
   arms: Readonly<{
-    valid: ValidHandler;
-    invalid: InvalidHandler;
-  }>,
-): CallbackResult<ValidHandler> | CallbackResult<InvalidHandler> => {
+    valid: ValidHandler &
+      ((this: void, value: Validation.Value<C>) => CallbackReturn<A, ValidHandler>);
+    invalid: InvalidHandler &
+      ((
+        this: void,
+        issues: readonly [Validation.Issue<C>, ...Validation.Issue<C>[]],
+      ) => CallbackReturn<B, InvalidHandler>);
+  }> &
+    ThisType<void>,
+): A | B | OverloadResult<ValidHandler> | OverloadResult<InvalidHandler> => {
+  // A handler is read before the call, because arms.valid(…) would make arms its receiver.
   if (validation.valid) {
-    const selected = ownMatchHandler<ValidHandler>(arms, "valid");
-    return selected(validation.value) as CallbackResult<ValidHandler>;
+    const handler = arms.valid;
+    return handler(validation.value as never) as never;
   }
 
-  const selected = ownMatchHandler<InvalidHandler>(arms, "invalid");
-  return selected(validation.issues) as CallbackResult<InvalidHandler>;
+  const handler = arms.invalid;
+  return handler(validation.issues as never) as never;
 };
 
 /** Transforms Valid and preserves Invalid. */
-export const map = <T, E, U>(
-  validation: Validation<T, E>,
-  transform: (value: T) => U,
-): Validation<U, E> =>
-  validation.valid ? valid(transform(validation.value)) : validation;
+export const map = <
+  T,
+  E,
+  U,
+  Transform = unknown,
+  C extends Validation<unknown, unknown> = Validation<T, E>,
+>(
+  validation: C | Context<NoInfer<T>, NoInfer<E>>,
+  transform: Transform &
+    ((this: void, value: Validation.Value<C>) => CallbackReturn<U, Transform>),
+): Validation<U | OverloadResult<Transform>, Validation.Issue<C> | ExpectedPath<E>> =>
+  (validation.valid
+    ? valid(transform(validation.value as never))
+    : validation) as never;
 
 /** Transforms every issue one-for-one while preserving issue order. */
-export const mapIssue = <T, E, F>(
-  validation: Validation<T, E>,
-  transform: (issue: E) => F,
-): Validation<T, F> => {
+export const mapIssue = <
+  T,
+  E,
+  F,
+  Transform = unknown,
+  C extends Validation<unknown, unknown> = Validation<T, E>,
+>(
+  validation: C | Context<NoInfer<T>, NoInfer<E>>,
+  transform: Transform &
+    ((this: void, issue: Validation.Issue<C>) => CallbackReturn<F, Transform>),
+): Validation<Validation.Value<C> | ExpectedPath<T>, F | OverloadResult<Transform>> => {
   if (validation.valid) {
-    return validation;
+    return validation as never;
   }
 
-  const sourceIssues = validation.issues;
-  const length = sourceIssues.length;
-  const snapshot: E[] = [];
+  const issues: unknown[] = [];
 
-  for (let index = 0; index < length; index += 1) {
-    snapshot.push(sourceIssues[index] as E);
+  for (let index = 0; index < validation.issues.length; index += 1) {
+    issues.push(transform(validation.issues[index] as Validation.Issue<C>));
   }
 
-  const issues: F[] = [];
-
-  for (let index = 0; index < length; index += 1) {
-    issues.push(transform(snapshot[index] as E));
-  }
-
-  return {
-    issues: issues as unknown as ValidationIssues<F>,
-    valid: false,
-  };
+  return { issues: issues as never, valid: false };
 };
 
 /** Returns the Valid value or an eager fallback. */
-export const unwrapOr = <T, E, U>(validation: Validation<T, E>, fallback: U): T | U =>
-  validation.valid ? validation.value : fallback;
+export const unwrapOr = <
+  T,
+  E,
+  U,
+  C extends Validation<unknown, unknown> = Validation<T, E>,
+>(
+  validation: C | Context<NoInfer<T>, NoInfer<E>>,
+  fallback: U,
+): Validation.Value<C> | ExpectedPath<T> | U =>
+  (validation.valid ? validation.value : fallback) as never;
 
 /** Returns the Valid value or evaluates a lazy fallback from all issues. */
-export const unwrapOrElse = <T, E, U>(
-  validation: Validation<T, E>,
-  fallback: (issues: ValidationIssues<E>) => U,
-): T | U => (validation.valid ? validation.value : fallback(validation.issues));
+export const unwrapOrElse = <
+  T,
+  E,
+  U,
+  Fallback = unknown,
+  C extends Validation<unknown, unknown> = Validation<T, E>,
+>(
+  validation: C | Context<NoInfer<T>, NoInfer<E>>,
+  fallback: Fallback &
+    ((
+      this: void,
+      issues: readonly [Validation.Issue<C>, ...Validation.Issue<C>[]],
+    ) => CallbackReturn<U, Fallback>),
+): Validation.Value<C> | ExpectedPath<T> | U | OverloadResult<Fallback> =>
+  (validation.valid ? validation.value : fallback(validation.issues as never)) as never;
 
 /**
- * Accumulates a readonly tuple or array of already-materialized Validations.
+ * Accumulates a tuple or array of already-materialized Validations.
  *
- * Pass an array literal or a `readonly` array (no extra properties). Complete
- * success preserves value positions; failure concatenates all issues in input order.
+ * Complete success preserves value positions; failure concatenates all issues in
+ * input order.
  */
 export const all = <const V extends readonly Validation<unknown, unknown>[]>(
-  validations: V & PositionArrayInput<V>,
-): Validation<ValidationValues<V>, ValidationIssue<V[number]>> => {
+  validations: V,
+): Validation<ValidationValues<V>, Validation.Issue<V[number]>> => {
   const values: unknown[] = [];
   const issues: unknown[] = [];
-  let hasIssues = false;
-  const length = validations.length;
 
-  for (let index = 0; index < length; index += 1) {
+  for (let index = 0; index < validations.length; index += 1) {
     const validation = validations[index] as Validation<unknown, unknown>;
     if (validation.valid) {
       values.push(validation.value);
     } else {
-      hasIssues = true;
-      appendIssues(issues, validation.issues);
+      for (let at = 0; at < validation.issues.length; at += 1) {
+        issues.push(validation.issues[at]);
+      }
     }
   }
 
-  if (hasIssues) {
-    return {
-      issues: issues as unknown as ValidationIssues<ValidationIssue<V[number]>>,
-      valid: false,
-    };
-  }
-
-  return valid(values as ValidationValues<V>);
+  // A value for every position means that none was Invalid.
+  return values.length === validations.length
+    ? valid(values as never)
+    : { issues: issues as never, valid: false };
 };
 
 /**
@@ -331,98 +364,58 @@ export const struct = <const Entries extends readonly ValidationStructEntry[]>(
     throw new TypeError("Validation.struct() expects an array of entries.");
   }
 
-  const entryCount = entries.length;
-  const keys: ValidationStructKey[] = [];
-  const values: unknown[] = [];
-  const issues: unknown[] = [];
-  const seen = new Set<ValidationStructKey>();
-  let hasIssues = false;
+  const fields = new Map<string, Validation<unknown, unknown>>();
 
-  for (let index = 0; index < entryCount; index += 1) {
-    if (!Object.hasOwn(entries, index)) {
-      throw new TypeError("Validation.struct() expects own entry positions.");
-    }
-
+  for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index] as unknown;
 
-    if (
-      !Array.isArray(entry) ||
-      entry.length !== 2 ||
-      !Object.hasOwn(entry, 0) ||
-      !Object.hasOwn(entry, 1)
-    ) {
-      throw new TypeError("Validation.struct() expects own [key, Validation] pairs.");
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      throw new TypeError("Validation.struct() expects [key, Validation] pairs.");
     }
 
-    const key = entry[0] as unknown;
-    if (typeof key !== "string" && typeof key !== "symbol") {
-      throw new TypeError("Validation.struct() keys must be strings or symbols.");
+    const key = entry[0];
+
+    if (typeof key !== "string") {
+      throw new TypeError("Validation.struct() keys must be strings.");
     }
 
-    if (seen.has(key)) {
+    if (fields.has(key)) {
       throw new TypeError("Validation.struct() keys must be unique.");
     }
-    seen.add(key);
-    keys.push(key);
 
-    const validation = readValidationValue(entry[1]);
-    if (validation === undefined) {
-      throw new TypeError(
-        "Validation.struct() expects every entry value to be a Validation.",
-      );
-    }
-
-    if (validation.valid) {
-      values.push(validation.value);
-    } else {
-      hasIssues = true;
-      values.push(undefined);
-      appendIssues(issues, validation.issues);
-    }
+    fields.set(key, entry[1]);
   }
 
-  if (hasIssues) {
-    return {
-      issues: issues as unknown as ValidationIssues<ValidationStructIssue<Entries>>,
-      valid: false,
-    };
-  }
-
-  const output: Record<PropertyKey, unknown> = {};
-
-  for (let index = 0; index < entryCount; index += 1) {
-    const key = keys[index] as ValidationStructKey;
-
-    Object.defineProperty(output, key, {
-      configurable: true,
-      enumerable: true,
-      value: values[index],
-      writable: true,
-    });
-  }
-
-  return valid(output as ValidationStructValues<Entries>);
+  return map(all([...fields.values()]), (values) =>
+    Object.fromEntries([...fields.keys()].map((key, index) => [key, values[index]])),
+  ) as never;
 };
 
 /**
  * Converts Ok to Valid and Err to one Invalid issue without flattening array errors.
  */
-export const fromResult = <T, E>(result: Result<T, E>): Validation<T, E> =>
-  result.ok ? valid(result.value) : invalid(result.error);
+export const fromResult = <T, E, C extends Result<unknown, unknown> = Result<T, E>>(
+  result: C,
+): Validation<Result.Value<C> | ExpectedPath<T>, Result.Error<C> | ExpectedPath<E>> =>
+  (result.ok ? valid(result.value) : invalid(result.error)) as never;
 
 /** Converts presence into Validation, lazily creating one issue for None. */
-export const fromOption = <T, E>(
-  option: Option<T>,
-  onNone: () => E,
-): Validation<T, E> => (option.some ? valid(option.value) : invalid(onNone()));
+export const fromOption = <
+  T,
+  E,
+  OnNone = unknown,
+  C extends Option<unknown> = Option<T>,
+>(
+  option: C,
+  onNone: OnNone & ((this: void) => CallbackReturn<E, OnNone>),
+): Validation<Option.Value<C> | ExpectedPath<T>, E | OverloadResult<OnNone>> =>
+  (option.some ? valid(option.value) : invalid(onNone())) as never;
 
 type ValidationFacade = Readonly<{
   all: typeof all;
   fromOption: typeof fromOption;
   fromResult: typeof fromResult;
   invalid: typeof invalid;
-  isInvalid: typeof isInvalid;
-  isValid: typeof isValid;
   map: typeof map;
   mapIssue: typeof mapIssue;
   match: typeof match;
@@ -438,8 +431,6 @@ export const Validation: ValidationFacade = Object.freeze({
   fromOption,
   fromResult,
   invalid,
-  isInvalid,
-  isValid,
   map,
   mapIssue,
   match,
@@ -448,3 +439,33 @@ export const Validation: ValidationFacade = Object.freeze({
   unwrapOrElse,
   valid,
 });
+
+export namespace Validation {
+  /** A successful Validation value. */
+  export type Valid<T> = Readonly<{
+    valid: true;
+    value: T;
+  }>;
+
+  /** One-or-more accumulated Validation issues. */
+  export type Invalid<E> = Readonly<{
+    valid: false;
+    issues: readonly [E, ...E[]];
+  }>;
+
+  /** Extracts the successful value type from a Validation union. */
+  export type Value<V> =
+    V extends Readonly<{ valid: infer Tag; value: infer T }>
+      ? true extends Tag
+        ? T
+        : never
+      : UnblockedValue<V>;
+
+  /** Extracts one issue type from a Validation union. */
+  export type Issue<V> =
+    V extends Readonly<{ valid: infer Tag; issues: readonly [infer E, ...(infer E)[]] }>
+      ? false extends Tag
+        ? E
+        : never
+      : UnblockedIssue<V>;
+}

@@ -145,7 +145,7 @@ test("definition rejects malformed, duplicate, non-string, and forged case entri
     () => define(Symbol("ExtraField"), [["ready", unit, "extra"]]),
     /pairs/,
   );
-  assert.throws(() => define(Symbol("Sparse"), new Array(1)), /own case entries/);
+  assert.throws(() => define(Symbol("Sparse"), new Array(1)), /pairs/);
 
   assert.throws(
     () =>
@@ -162,175 +162,44 @@ test("definition rejects malformed, duplicate, non-string, and forged case entri
         ["ready", unit],
         ["ready", payload()],
       ]),
-    /case names must be unique/,
+    /must be unique/,
   );
 
   assert.throws(
     () => define(Symbol("Forged"), [["ready", {}]]),
     /Variant\.unit or Variant\.payload/,
   );
-
-  const inheritedEntries = new Array(1);
-  Object.setPrototypeOf(inheritedEntries, {
-    0: ["ready", unit],
-  });
-  assert.throws(
-    () => define(Symbol("InheritedEntry"), inheritedEntries),
-    /own case entries/,
-  );
-
-  const inheritedPair = new Array(2);
-  Object.setPrototypeOf(inheritedPair, {
-    0: "ready",
-    1: unit,
-  });
-  assert.throws(
-    () => define(Symbol("InheritedPair"), [inheritedPair]),
-    /own \[name, spec\] pairs/,
-  );
 });
 
-test("match rejects undeclared tags and incomplete JavaScript handler objects", () => {
+test("match rejects an undeclared tag and a missing handler", () => {
   const Family = define(Symbol("Family"), [
     ["ready", unit],
     ["value", payload()],
   ]);
+  const handlers = { ready: () => 1, value: () => 2 };
 
-  assert.throws(
-    () => Family.match({ tag: "missing" }, { ready: () => 1, value: () => 2 }),
-    /undeclared case tag/,
-  );
+  for (const tag of ["missing", "toString", "__proto__", undefined, 0]) {
+    assert.throws(() => Family.match({ tag }, handlers), /undeclared case tag/);
+  }
+  assert.throws(() => Family.match("ready", handlers), /undeclared case tag/);
+  assert.throws(() => Family.match(null, handlers), TypeError);
+  assert.throws(() => Family.match(Family.make.ready(), { value: () => 2 }), TypeError);
+});
 
-  assert.throws(
-    () =>
-      Family.match(Object.create({ tag: "ready" }), {
-        ready: () => 1,
-        value: () => 2,
-      }),
-    /own data tag/,
-  );
-
-  const accessorTag = {};
-  Object.defineProperty(accessorTag, "tag", {
-    configurable: true,
-    get() {
-      return "ready";
-    },
-  });
-  assert.throws(
-    () => Family.match(accessorTag, { ready: () => 1, value: () => 2 }),
-    /own data tag/,
-  );
-
-  assert.throws(
-    () =>
-      Family.match(Object.assign(Object.create({ value: 1 }), { tag: "value" }), {
-        ready: () => 1,
-        value: () => 2,
-      }),
-    /own data value/,
-  );
-
-  const accessorValue = { tag: "value" };
-  Object.defineProperty(accessorValue, "value", {
-    configurable: true,
-    get() {
-      return 1;
-    },
-  });
-  assert.throws(
-    () => Family.match(accessorValue, { ready: () => 1, value: () => 2 }),
-    /own data value/,
-  );
-
-  assert.throws(
-    () =>
-      Family.match(Family.make.ready(), {
-        value: () => 2,
-      }),
-    /own data function/,
-  );
-
-  const ConstructorCase = define(Symbol("ConstructorCase"), [
-    ["constructor", unit],
-    ["ready", unit],
-  ]);
-
-  assert.throws(
-    () =>
-      ConstructorCase.match(ConstructorCase.make.constructor(), {
-        ready: () => 1,
-      }),
-    /own data function/,
-  );
-
+test("a case named __proto__ is matched by either literal form", () => {
   const ProtoCase = define(Symbol("ProtoCase"), [
     ["__proto__", unit],
     ["ready", unit],
   ]);
+  const value = Reflect.get(ProtoCase.make, "__proto__")();
+  const ready = () => "ready";
 
-  const protoCase = Reflect.get(ProtoCase.make, "__proto__");
-
-  const ordinaryProtoHandlers = {
-    __proto__: () => "prototype-setter",
-    ready: () => "ready",
-  };
-  assert.equal(Object.hasOwn(ordinaryProtoHandlers, "__proto__"), false);
-  assert.throws(
-    () => ProtoCase.match(protoCase(), ordinaryProtoHandlers),
-    /own data function/,
-  );
-
+  assert.deepEqual(Object.keys(ProtoCase.make), ["__proto__", "ready"]);
+  assert.equal(ProtoCase.match(value, { __proto__: () => "plain", ready }), "plain");
   assert.equal(
-    ProtoCase.match(protoCase(), {
-      ["__proto__"]: () => "proto",
-      ready: () => "ready",
-    }),
-    "proto",
+    ProtoCase.match(value, { ["__proto__"]: () => "computed", ready }),
+    "computed",
   );
-
-  assert.equal(
-    ProtoCase.match(protoCase(), {
-      __proto__() {
-        return "method";
-      },
-      ready() {
-        return "ready";
-      },
-    }),
-    "method",
-  );
-
-  const inheritedValue = Object.getOwnPropertyDescriptor(Object.prototype, "value");
-  let inheritedCalls = 0;
-  Object.defineProperty(Object.prototype, "value", {
-    configurable: true,
-    value: () => {
-      inheritedCalls += 1;
-      return "polluted";
-    },
-  });
-  try {
-    const handlers = {};
-    const handlerDescriptor = Object.assign(Object.create(null), {
-      enumerable: true,
-      get() {
-        return () => "accessor";
-      },
-    });
-    Object.defineProperty(handlers, "ready", handlerDescriptor);
-    assert.throws(
-      () => Family.match(Family.make.ready(), handlers),
-      /own data function/,
-    );
-    assert.equal(inheritedCalls, 0);
-  } finally {
-    if (inheritedValue === undefined) {
-      delete Object.prototype.value;
-    } else {
-      Object.defineProperty(Object.prototype, "value", inheritedValue);
-    }
-  }
 });
 
 test("match uses the declaration snapshot rather than value extra properties", () => {
@@ -387,9 +256,9 @@ test("tags project the exact case universe without exposing mutable declaration 
   ];
   const family = Variant.define(Symbol("Tags"), entries);
   entries[0][0] = "changed";
-  assert.deepEqual(family.tags, ["__proto__", "write"]);
-  assert.throws(() => family.tags.pop(), TypeError);
-  assert.deepEqual(Variant.define(Symbol("Empty"), []).tags, []);
+  assert.deepEqual(family.tags.values, ["__proto__", "write"]);
+  assert.throws(() => family.tags.values.pop(), TypeError);
+  assert.deepEqual(Variant.define(Symbol("Empty"), []).tags.values, []);
 });
 
 test("structural family explicitly accepts ordinary tagged values under the same Match law", () => {
@@ -397,15 +266,11 @@ test("structural family explicitly accepts ordinary tagged values under the same
     ["none", Variant.unit],
     ["some", Variant.payload()],
   ]);
-  assert.deepEqual(S.tags, ["none", "some"]);
+  assert.deepEqual(S.tags.values, ["none", "some"]);
   assert.deepEqual(S.make.some(4), { tag: "some", value: 4 });
   assert.equal(
     S.match({ tag: "some", value: 4 }, { none: () => 0, some: (value) => value }),
     4,
-  );
-  assert.throws(
-    () => S.match({ tag: "some" }, { none: () => 0, some: (value) => value }),
-    /own data value/,
   );
   assert.throws(
     () => S.match({ tag: "unknown" }, { none: () => 0, some: (value) => value }),
@@ -427,6 +292,7 @@ test("constructor namespace has ordinary Object methods but only declared own ca
   assert.strictEqual(Family.make.valueOf(), Family.make);
   assert.equal(Object.hasOwn(Family.make, "toString"), false);
   assert.deepEqual(Object.keys(Family.make), ["ready"]);
+  assert.equal(Object.isFrozen(Family.make), true);
   const Names = Variant.structural([
     ["toString", unit],
     ["valueOf", unit],
@@ -442,5 +308,24 @@ test("constructor namespace has ordinary Object methods but only declared own ca
     }),
     1,
   );
-  assert.throws(() => Names.match(Names.make.toString(), {}), /own data function/);
+});
+
+test("Variant declaration markers are stable across package copies", async () => {
+  const copy = await import("../dist/variant.js?copy");
+  const F = Variant.structural([
+    ["u", copy.unit],
+    ["p", copy.payload()],
+  ]);
+  assert.deepEqual(F.tags.values, ["u", "p"]);
+});
+
+test("tags are a vocabulary of the declared case names", () => {
+  const family = Variant.define(Symbol("Tags"), [
+    ["none", Variant.unit],
+    ["some", Variant.payload()],
+  ]);
+  assert.equal(family.tags.has("some"), true);
+  assert.equal(family.tags.has("toString"), false);
+  assert.equal(family.tags.has(undefined), false);
+  assert.equal(Object.isFrozen(family.tags), true);
 });

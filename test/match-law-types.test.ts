@@ -1,24 +1,13 @@
 // @ts-expect-error Match is a shared law, not a root public namespace or dispatcher
 import { Match as RootMatch } from "../src/index.js";
-import { Option, type Option as OptionValue } from "../src/option.js";
-import { Result, type Result as ResultValue } from "../src/result/index.js";
-import {
-  Validation,
-  type ValidationIssues,
-  type Validation as ValidationValue,
-} from "../src/validation.js";
+import { Option } from "../src/option.js";
+import { Result } from "../src/result.js";
+import { Validation } from "../src/validation.js";
 import { Variant } from "../src/variant.js";
 
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? (<T>() => T extends B ? 1 : 2) extends <T>() => T extends A ? 1 : 2
-      ? true
-      : false
-    : false;
+import type { Assert, Equal } from "./_type-assert.js";
 
-type Assert<T extends true> = T;
-
-declare const option: OptionValue<string>;
+declare const option: Option<string>;
 const optionMatched = Option.match(option, {
   some: (value) => value.length,
   none: () => "none" as const,
@@ -30,7 +19,7 @@ Option.match(Option.some("value"), {
   some: (value) => value.length,
 });
 
-declare const result: ResultValue<number, "failed">;
+declare const result: Result<number, "failed">;
 const resultMatched = Result.match(result, {
   ok: (value) => value + 1,
   err: (error) => error,
@@ -42,13 +31,16 @@ Result.match(Result.ok(1), {
   ok: (value) => value + 1,
 });
 
-declare const validation: ValidationValue<number, "first" | "second">;
+declare const validation: Validation<number, "first" | "second">;
 const validationMatched = Validation.match(validation, {
   valid: (value) => value + 1,
   invalid: (issues) => issues,
 });
 type _ValidationPayload = Assert<
-  Equal<typeof validationMatched, number | ValidationIssues<"first" | "second">>
+  Equal<
+    typeof validationMatched,
+    number | readonly ["first" | "second", ...("first" | "second")[]]
+  >
 >;
 
 // @ts-expect-error total elimination requires the Invalid branch even for a narrowed Valid
@@ -70,10 +62,10 @@ const variantMatched = Message.match(message, {
 });
 type _VariantPayload = Assert<Equal<typeof variantMatched, number | "quit">>;
 
-// @ts-expect-error Variant handler keys must equal the closed family universe
 Message.match(message, {
   quit: () => 0,
   write: (value) => value.length,
+  // @ts-expect-error Variant handler keys must equal the closed family universe
   extra: () => "stale" as const,
 });
 
@@ -114,7 +106,10 @@ const validationAsync = Validation.match(validation, {
   invalid: (issues) => issues,
 });
 type _ValidationCompletion = Assert<
-  Equal<typeof validationAsync, Promise<number> | ValidationIssues<"first" | "second">>
+  Equal<
+    typeof validationAsync,
+    Promise<number> | readonly ["first" | "second", ...("first" | "second")[]]
+  >
 >;
 
 const variantAsync = Message.match(message, {
@@ -147,7 +142,7 @@ type _OverloadedResultResult = Assert<
 
 const overloadedValidation = Validation.match(Validation.valid(1 as number), {
   valid: overloadedMatchHandler,
-  invalid: (_issues: ValidationIssues<never>) => false as const,
+  invalid: (_issues: readonly [never, ...never[]]) => false as const,
 });
 type _OverloadedValidationResult = Assert<
   Equal<typeof overloadedValidation, number | string | false>
@@ -158,8 +153,8 @@ const genericOption = Option.match(Option.some(1 as number), {
   some: genericIdentityHandler,
   none: () => false as const,
 });
-type _GenericHandlerFallsBackConservatively = Assert<
-  Equal<typeof genericOption, unknown>
+type _GenericHandlerIsInstantiated = Assert<
+  Equal<typeof genericOption, number | false>
 >;
 
 const genericFixedHandler = <T>(_value: T): "generic" => "generic";
@@ -179,8 +174,8 @@ const genericOverloadedOption = Option.match(Option.some(1 as number), {
   some: genericOverloadedHandler,
   none: () => false as const,
 });
-type _GenericOverloadCycleWidensSafely = Assert<
-  Equal<typeof genericOverloadedOption, unknown>
+type _GenericOverloadsAllContribute = Assert<
+  Equal<typeof genericOverloadedOption, number | "generic" | false>
 >;
 
 function optionReceiverHandler(
@@ -232,3 +227,118 @@ Message.match(message, {
 });
 
 void RootMatch;
+
+// The caller's expected type reaches every handler.
+type Light = Readonly<{ kind: "on"; level: number }> | Readonly<{ kind: "off" }>;
+const Switch = Variant.structural([
+  ["dim", Variant.payload<number>()],
+  ["cut", Variant.unit],
+]);
+type Switch = Variant.Value<typeof Switch>;
+export const lightOf = (value: Switch): Light =>
+  Switch.match(value, {
+    dim: (level) => ({ kind: "on", level }),
+    cut: () => ({ kind: "off" }),
+  });
+export const lightOfResult = (value: Result<number, string>): Light =>
+  Result.match(value, {
+    ok: (level) => ({ kind: "on", level }),
+    err: () => ({ kind: "off" }),
+  });
+export const lightOfOption = (value: Option<number>): Light =>
+  Option.match(value, {
+    some: (level) => ({ kind: "on", level }),
+    none: () => ({ kind: "off" }),
+  });
+export const lightOfValidation = (value: Validation<number, string>): Light =>
+  Validation.match(value, {
+    valid: (level) => ({ kind: "on", level }),
+    invalid: () => ({ kind: "off" }),
+  });
+export const wordOf = (value: Switch): "on" | "off" =>
+  // @ts-expect-error the result contains a value outside the expected type
+  Switch.match(value, {
+    dim: () => "on",
+    cut: () => "of",
+  });
+
+// Every handler may leave its payload unannotated, wherever the call appears.
+declare const lamp: Switch;
+const lampMapped = Option.map(Option.some(lamp), (value) =>
+  Switch.match(value, { dim: (level) => level, cut: () => "off" }),
+);
+type _LampMapped = Assert<Equal<typeof lampMapped, Option<number | string>>>;
+const lampNested = Switch.match(lamp, {
+  dim: (level) => level,
+  cut: () => Switch.match(lamp, { dim: (level) => `${level}`, cut: () => null }),
+});
+type _LampNested = Assert<Equal<typeof lampNested, number | string | null>>;
+const lampArgument = Option.unwrapOr(
+  Switch.match(lamp, {
+    dim: (level) => Option.some(level),
+    cut: () => Option.none(),
+  }),
+  "off",
+);
+type _LampArgument = Assert<Equal<typeof lampArgument, number | "off">>;
+export const lampVoid: () => void = () =>
+  Switch.match(lamp, { dim: (level) => level, cut: () => "off" });
+
+// Handlers and carriers are typed by their properties, however an object provides them.
+class OptionHandlers {
+  some(value: string): number {
+    return value.length;
+  }
+  get none(): () => "none" {
+    return () => "none";
+  }
+}
+const optionByClass = Option.match(option, new OptionHandlers());
+type _OptionByClass = Assert<Equal<typeof optionByClass, number | "none">>;
+class Dimmed {
+  get tag() {
+    return "dim" as const;
+  }
+  get value() {
+    return 3;
+  }
+}
+Switch.match(new Dimmed(), { dim: (level) => level, cut: () => "off" });
+
+// A method-shaped handler has no receiver, generic or not.
+type NoReceiver<This> = Equal<This, void>;
+Option.match(Option.some(1), {
+  some<T>(this: void, value: T) {
+    type _Receiver = Assert<NoReceiver<typeof this>>;
+    return value;
+  },
+  none: () => null,
+});
+Option.match(Option.some(1), {
+  some<T>(value: T) {
+    // @ts-expect-error the receiver is void
+    return [value, this.none];
+  },
+  none: () => null,
+});
+Result.match(Result.ok(1), {
+  ok<T>(value: T) {
+    // @ts-expect-error the receiver is void
+    return [value, this.err];
+  },
+  err: () => null,
+});
+Validation.match(Validation.valid(1), {
+  valid<T>(value: T) {
+    // @ts-expect-error the receiver is void
+    return [value, this.invalid];
+  },
+  invalid: () => null,
+});
+Switch.match(lamp, {
+  dim<T>(value: T) {
+    // @ts-expect-error the receiver is void
+    return [value, this.cut];
+  },
+  cut: () => null,
+});

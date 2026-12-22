@@ -11,13 +11,9 @@ record that a separate predicate has been established without replacing the
 value's identity.
 
 ```ts
-const nonEmptyKey: unique symbol =
-  Symbol("NonEmpty");
+const nonEmptyKey: unique symbol = Symbol("NonEmpty");
 
-const NonEmpty = evidence.string(
-  nonEmptyKey,
-  (value) => value.length > 0,
-);
+const NonEmpty = Evidence.string(nonEmptyKey, (value) => value.length > 0);
 
 const checked = NonEmpty(userId);
 ```
@@ -34,16 +30,12 @@ Re-establish any affected fact at such a boundary.
 Declaration ownership is the default.
 
 ```ts
-const nonEmptyKey: unique symbol =
-  Symbol("NonEmpty");
+const nonEmptyKey: unique symbol = Symbol("NonEmpty");
 
-const NonEmpty = evidence.string(
-  nonEmptyKey,
-  (value) => value.length > 0,
-);
+const NonEmpty = Evidence.string(nonEmptyKey, (value) => value.length > 0);
 ```
 
-The fact token type is the phantom property key; runtime symbol equality is not the law.
+The fact token type names the fact; runtime symbol equality is not the law.
 
 ```text
 same static symbol token type       => same local fact identity
@@ -51,49 +43,42 @@ different static symbol token types => different local fact identities
 same Symbol description => no compatibility by itself
 ```
 
-Every Evidence factory requires a predicate because evidence is introduced only
-after the fact is established.
+Evidence is introduced only after the fact is established, so a declaration states
+who establishes it. A predicate establishes the fact by returning exactly `true`;
+any other value, including a truthy one, does not. The declared operation accepts
+any input and returns `undefined` when the fact is not established. A type-guard
+predicate also narrows the carrier; an annotation on the declaration never does. The
+guard is trusted as TypeScript trusts it: identities are erased, so one that claims
+`value is UserId` also accepts an `OrderId` at runtime, although the result for that
+argument is typed `undefined`. Let the predicate of a fact return a boolean or narrow
+to a raw type.
 
-For a custom establishment API, use `defineFact`:
+When a predicate cannot express the check, for example because it is asynchronous
+or reports a reason, the owner establishes the fact itself. The literal `true` in
+the predicate's place says so, and yields a total operation on the carrier that
+throws `TypeError` for any other value and is not assignable to one with a wider
+carrier:
 
 ```ts
-type NonEmpty<T extends string> =
-  Evidence<T, typeof nonEmptyKey>;
+const signedKey: unique symbol = Symbol("Signed");
+const establishSigned = Evidence.string(signedKey, true);
 
-const NonEmpty = defineFact<string>()(
-  nonEmptyKey,
-  (establish) => ({
-    check<T extends string>(value: T) {
-      return value.length > 0
-        ? establish(value)
-        : undefined;
-    },
-  }),
-);
+export const verify = async (token: string) =>
+  (await hasValidSignature(token)) ? establishSigned(token) : undefined;
 ```
 
-`defineFact` keeps the establishment operation private to the declaration
-callback so the declaring module owns how the fact becomes available. At
-runtime, `establish` still enforces the Evidence owner boundary that its value
-is a scalar; the more specific generic carrier type remains a TypeScript
-boundary.
+Keep that operation and its token private to the declaring module: either one is
+the authority to introduce the fact without a check.
 
 ## Explicit shared evidence
 
 Intentional structural fact compatibility is an explicit opt-in:
 
 ```ts
-const NonEmpty =
-  evidence.shared.string(
-    "example.fact/NonEmpty@1",
-    (value) => value.length > 0,
-  );
-```
-
-The structural phantom key is:
-
-```text
-~selaws.evidence:<Contract>
+const NonEmpty = Evidence.shared.string(
+  "example.fact/NonEmpty@1",
+  (value) => value.length > 0,
+);
 ```
 
 Choosing the same shared contract asserts interoperability. Selaws does not
@@ -104,21 +89,22 @@ See [Declaration compatibility](./declaration-compatibility.md).
 
 ## Composition
 
-Establishing evidence preserves identity and earlier evidence on the same
-scalar.
+The evidence of a value is a set of facts. Establishing one adds it to the set and
+preserves the identity and the earlier facts, so order and repetition do not matter:
 
 ```text
-UserId
-+ NonEmpty
-+ Ascii
+Evidence<Evidence<T, A>, B>  =  Evidence<T, A | B>  =  Evidence<Evidence<T, B>, A>
 ```
+
+A type that requires fewer facts accepts a value with more.
 
 Identity and Evidence use distinct phantom categories. Reusing one local symbol
 for both categories does not make identity imply evidence. Likewise, equal
 shared contract text in different categories does not merge those categories.
 
-`evidence.Proven<typeof Fact, Value>` expresses a local or shared fact on an
-existing compatible scalar type when inference alone is not sufficient.
+`UserId & Evidence.Value<typeof NonEmpty>` names a local or shared fact on an
+existing scalar type. The intersection keeps only the part of a union inside the
+fact's carrier, and several facts accumulate in any order.
 
 ## Transformation
 
@@ -130,8 +116,7 @@ const checked = NonEmpty(userId);
 if (checked !== undefined) {
   const trimmed = checked.trim();
 
-  const checkedTrimmed =
-    NonEmpty(trimmed);
+  const checkedTrimmed = NonEmpty(trimmed);
 }
 ```
 

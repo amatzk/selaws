@@ -1,6 +1,4 @@
-import type { CallbackResult } from "./internal/callback.js";
 import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
-import { ownMatchHandler } from "./internal/match.js";
 import type {
   IsMutableArray,
   IsUnion,
@@ -8,17 +6,55 @@ import type {
   SingleSymbol,
   Token,
 } from "./internal/scalar.js";
+import { Vocabulary } from "./vocabulary.js";
 
-export type UnitSpec = symbol & {
-  readonly "~selaws.variant.case": "unit";
-};
+// Unexported here so that consumer declarations inline it instead of naming a private module.
+type Same<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-export type PayloadSpec<T> = symbol & {
-  readonly "~selaws.variant.case": "payload";
-  readonly "~selaws.variant.payload": T;
-};
+// Beside inferred signatures in a condition, it settles the condition at once. A generic
+// function passed inside generic code cannot be instantiated later.
+type AnyCallback = (...args: never) => unknown;
 
-type CaseSpec = UnitSpec | PayloadSpec<unknown>;
+// Every member of a union of callbacks, because inference may settle on one; never for one callback.
+type UnionResult<Callback, Member = Callback> = Member extends
+  | ((...args: never) => infer R)
+  | AnyCallback
+  ? Same<Callback, Member> extends true
+    ? never
+    : R
+  : never;
+
+/**
+ * The returns that inference drops from a callback; never for one signature.
+ *
+ * Inference reads only the last overload, while a call may select an earlier
+ * one. Missing overloads repeat the first, so equal slots mean one signature and
+ * a distinct second slot means earlier overloads may be out of view.
+ */
+type OverloadResult<Callback, Sole = UnionResult<Callback>> = Callback extends
+  | {
+      (...args: infer A1): infer R1;
+      (...args: infer A2): infer R2;
+      (...args: infer A3): infer R3;
+      (...args: infer A4): infer R4;
+      (...args: infer A5): infer R5;
+      (...args: infer A6): infer R6;
+      (...args: infer A7): infer R7;
+      (...args: infer A8): infer R8;
+    }
+  | AnyCallback
+  ? Same<
+      [A1, A2, A3, A4, A5, A6, A7, R1, R2, R3, R4, R5, R6, R7],
+      [A8, A8, A8, A8, A8, A8, A8, R8, R8, R8, R8, R8, R8, R8]
+    > extends true
+    ? Sole
+    : Same<[A1, R1], [A2, R2]> extends true
+      ? R1 | R2 | R3 | R4 | R5 | R6 | R7 | R8
+      : unknown
+  : never;
+
+type CaseSpec = Variant.UnitSpec | Variant.PayloadSpec<unknown>;
 type CaseSpecs = Readonly<Record<string, CaseSpec>>;
 type CaseEntry = readonly [name: string, spec: CaseSpec];
 
@@ -35,13 +71,19 @@ type InvalidCaseEntry<Entries extends readonly CaseEntry[]> = {
     infer Name extends string,
     infer Spec extends CaseSpec,
   ]
-    ? [Name] extends [SingleName<Name>]
-      ? [Spec] extends [UnitSpec]
-        ? never
-        : [Spec] extends [PayloadSpec<unknown>]
-          ? never
-          : Index
-      : Index
+    ? [Name] extends [never]
+      ? Index
+      : [Name] extends [SingleName<Name>]
+        ? IsAny<Spec> extends true
+          ? Index
+          : [Spec] extends [never]
+            ? Index
+            : [Spec] extends [Variant.UnitSpec]
+              ? never
+              : [Spec] extends [Variant.PayloadSpec<unknown>]
+                ? never
+                : Index
+        : Index
     : Index;
 }[number];
 
@@ -66,33 +108,39 @@ type DuplicateCaseName<
 type LocalVariantToken<TokenValue extends symbol> =
   IsAny<TokenValue> extends true
     ? never
-    : [TokenValue] extends [SingleSymbol<TokenValue>]
-      ? unknown
-      : SelawsTypeError<"Variant.define() requires a single unique symbol token. Use Variant.shared() for string contracts or Variant.structural() for unbranded unions.">;
+    : [TokenValue] extends [never]
+      ? never
+      : [TokenValue] extends [SingleSymbol<TokenValue>]
+        ? unknown
+        : SelawsTypeError<"Variant.define() requires a single unique symbol token. Use Variant.shared() for string contracts or Variant.structural() for unbranded unions.">;
 
 type SharedVariantContract<Name extends string> =
   IsAny<Name> extends true
     ? never
-    : [Name] extends [SingleName<Name>]
-      ? unknown
-      : SelawsTypeError<"Variant.shared() requires a single literal string contract (e.g. 'domain/Event@1'). Use Variant.define() for local symbol tokens.">;
+    : [Name] extends [never]
+      ? never
+      : [Name] extends [SingleName<Name>]
+        ? unknown
+        : SelawsTypeError<"Variant.shared() requires a single literal string contract (e.g. 'domain/Event@1'). Use Variant.define() for local symbol tokens.">;
 
 type ClosedCaseEntries<Entries extends readonly CaseEntry[]> =
   IsAny<Entries> extends true
     ? never
-    : true extends IsUnion<Entries>
-      ? SelawsTypeError<"Variant declarations require a single exact tuple of [name, spec] entries, not a union.">
-      : true extends IsMutableArray<Entries>
-        ? SelawsTypeError<"Variant declarations require a readonly outer tuple of [name, spec] entries (use 'as const' for prebuilt arrays).">
-        : true extends IsMutableArray<Entries[number]>
-          ? SelawsTypeError<"Variant declarations require readonly [name, spec] pairs (use 'as const' for prebuilt entries).">
-          : number extends Entries["length"]
-            ? SelawsTypeError<"Variant declarations require a finite readonly tuple of [name, spec] pairs (not a plain object or open-length array).">
-            : [InvalidCaseEntry<Entries>] extends [never]
-              ? [DuplicateCaseName<Entries>] extends [never]
-                ? unknown
-                : SelawsTypeError<"Variant case names must be unique.">
-              : SelawsTypeError<"Variant case entries must be [literalStringName, Variant.unit | Variant.payload<T>()] pairs (no unions, templates, enums, or mixed unit/payload specs).">;
+    : [Entries] extends [never]
+      ? never
+      : true extends IsUnion<Entries>
+        ? SelawsTypeError<"Variant declarations require a single exact tuple of [name, spec] entries, not a union.">
+        : true extends IsMutableArray<Entries>
+          ? SelawsTypeError<"Variant declarations require a readonly outer tuple of [name, spec] entries (use 'as const' for prebuilt arrays).">
+          : true extends IsMutableArray<Entries[number]>
+            ? SelawsTypeError<"Variant declarations require readonly [name, spec] pairs (use 'as const' for prebuilt entries).">
+            : number extends [...Entries]["length"]
+              ? SelawsTypeError<"Variant declarations require a finite readonly tuple of [name, spec] pairs (not a plain object, open-length array, or an array with extra properties).">
+              : [InvalidCaseEntry<Entries>] extends [never]
+                ? [DuplicateCaseName<Entries>] extends [never]
+                  ? unknown
+                  : SelawsTypeError<"Variant case names must be unique.">
+                : SelawsTypeError<"Variant case entries must be [literalStringName, Variant.unit | Variant.payload<T>()] pairs (no unions, templates, enums, or mixed unit/payload specs).">;
 
 type CaseSpecsFromEntries<Entries extends readonly CaseEntry[]> = Readonly<{
   [Entry in Entries[number] as EntryName<Entry>]: EntrySpec<Entry>;
@@ -100,66 +148,43 @@ type CaseSpecsFromEntries<Entries extends readonly CaseEntry[]> = Readonly<{
 
 type CaseName<Specs extends CaseSpecs> = Extract<keyof Specs, string>;
 
-type PayloadOf<Spec> = Spec extends PayloadSpec<infer T> ? T : never;
+type PayloadOf<Spec> = Spec extends Variant.PayloadSpec<infer T> ? T : never;
 
-type CaseSignature<Spec extends CaseSpec> = Spec extends UnitSpec
+type CaseSignature<Spec extends CaseSpec> = Spec extends Variant.UnitSpec
   ? Readonly<{ kind: "unit" }>
-  : Spec extends PayloadSpec<infer T>
+  : Spec extends Variant.PayloadSpec<infer T>
     ? Readonly<{ kind: "payload"; payload: T }>
     : never;
+
+type CaseKinds<Specs extends CaseSpecs> = {
+  readonly [Name in keyof Specs]: Specs[Name]["~selaws.variant.case"];
+};
 
 type FamilySignature<Specs extends CaseSpecs> = {
   readonly [K in keyof Specs]: CaseSignature<Specs[K]>;
 };
 
-type VariantMarker<Specs extends CaseSpecs> = Readonly<{
-  "~selaws.variant": true;
-  cases: FamilySignature<Specs>;
-  names: (name: keyof Specs) => keyof Specs;
-  signature: (signature: FamilySignature<Specs>) => FamilySignature<Specs>;
-}>;
+// Invariant, so neither a different case universe nor a different payload substitutes.
+type VariantMarker<Specs extends CaseSpecs> = (
+  signature: FamilySignature<Specs>,
+) => FamilySignature<Specs>;
 
 type FamilyIdentity = Token | null;
 
+// Structural families carry no brand.
 type FamilyBrand<
   TokenValue extends FamilyIdentity,
   Specs extends CaseSpecs,
-> = TokenValue extends string
-  ? {
-      readonly [K in `~selaws.variant:${TokenValue}`]: VariantMarker<Specs>;
-    }
-  : TokenValue extends symbol
-    ? {
-        readonly [K in TokenValue]: VariantMarker<Specs>;
-      }
-    : unknown;
-
-export type UnitCase<
-  TokenValue extends FamilyIdentity,
-  Specs extends CaseSpecs,
-  Name extends CaseName<Specs>,
-> = Readonly<{
-  tag: Name;
-}> &
-  FamilyBrand<TokenValue, Specs>;
-
-export type PayloadCase<
-  TokenValue extends FamilyIdentity,
-  Specs extends CaseSpecs,
-  Name extends CaseName<Specs>,
-  Payload,
-> = Readonly<{
-  tag: Name;
-  value: Payload;
-}> &
-  FamilyBrand<TokenValue, Specs>;
+> = TokenValue extends Token
+  ? { readonly "~selaws.variant": readonly [TokenValue, VariantMarker<Specs>] }
+  : unknown;
 
 type RawVariantValue<
   Specs extends CaseSpecs,
   Name extends CaseName<Specs> = CaseName<Specs>,
 > =
   Name extends CaseName<Specs>
-    ? Specs[Name] extends UnitSpec
+    ? Specs[Name] extends Variant.UnitSpec
       ? Readonly<{ tag: Name }>
       : Readonly<{
           tag: Name;
@@ -167,43 +192,82 @@ type RawVariantValue<
         }>
     : never;
 
-type VariantValue<
-  TokenValue extends FamilyIdentity,
-  Specs extends CaseSpecs,
-  Name extends CaseName<Specs> = CaseName<Specs>,
-> = RawVariantValue<Specs, Name> & FamilyBrand<TokenValue, Specs>;
-
 type Constructors<
   TokenValue extends FamilyIdentity,
   Specs extends CaseSpecs,
 > = Readonly<{
-  [Name in CaseName<Specs>]: Specs[Name] extends UnitSpec
-    ? () => UnitCase<TokenValue, Specs, Name>
-    : <Value extends PayloadOf<Specs[Name]>>(
-        value: Value,
-      ) => PayloadCase<TokenValue, Specs, Name, Value>;
+  [Name in CaseName<Specs>]: Specs[Name] extends Variant.UnitSpec
+    ? (this: void) => Variant.Tagged<TokenValue, Specs, Name>
+    : (
+        this: void,
+        value: PayloadOf<Specs[Name]>,
+      ) => Variant.Tagged<TokenValue, Specs, Name>;
 }>;
 
-type Matchers<Specs extends CaseSpecs> = Readonly<{
-  [Name in CaseName<Specs>]: Specs[Name] extends UnitSpec
-    ? (this: void) => unknown
-    : (this: void, value: PayloadOf<Specs[Name]>) => unknown;
-}>;
-
-type MatchResult<
-  Specs extends CaseSpecs,
-  Handlers extends Matchers<Specs>,
-> = CallbackResult<Handlers[CaseName<Specs>]>;
-
-type HandlerKeys<Handlers> = Handlers extends unknown ? keyof Handlers : never;
-type ExactHandlerKeys<Handlers, Name extends PropertyKey> =
-  IsAny<Handlers> extends true
+type UndeclaredHandler<Handler> =
+  IsAny<Handler> extends true
     ? never
-    : [Exclude<Name, keyof Handlers> | Exclude<HandlerKeys<Handlers>, Name>] extends [
-          never,
-        ]
-      ? unknown
-      : SelawsTypeError<"Variant.match() handlers must have exactly the declared case keys (no undeclared keys).">;
+    : SelawsTypeError<"Variant.match() does not accept a handler for an undeclared case.">;
+
+type CaseHandler<Specs extends CaseSpecs, Name, Out, Handler> =
+  Name extends CaseName<Specs>
+    ? Specs[Name] extends Variant.UnitSpec
+      ? (this: void) => Out
+      : (this: void, value: PayloadOf<Specs[Name]>) => Out
+    : UndeclaredHandler<Handler>;
+
+// Required properties already report a missing handler, except for names such as
+// toString that every object type has.
+type ListedHandlers<Names extends PropertyKey, Handlers> = [
+  Exclude<Names, keyof Handlers> & keyof typeof Object.prototype,
+] extends [never]
+  ? unknown
+  : SelawsTypeError<"Variant.match() requires an explicit handler for every declared case.">;
+
+// Checking a callback's body reads this type before T is inferred. TypeScript marks such a
+// T so that nothing is inferred from it, but a union of marked members alone becomes a plain
+// never, which it would infer. A reference to an interface carries the mark. This one has no
+// value, and hides Object's members, which would give a returned toString() a context.
+interface Unresolved<T> extends Readonly<Record<keyof typeof Object.prototype, never>> {
+  readonly "~selaws.unresolved": T;
+}
+
+// What a handler may return when its own result is still open: the expected type once that is
+// known, read through infer so that no handler decides it.
+type OpenResult<Result, Expected> = [Result] extends [never]
+  ? [Expected] extends [never]
+    ? Unresolved<Expected>
+    : [Expected] extends [infer Known]
+      ? Known
+      : never
+  : never;
+
+// A handler's own returns, so that the expected type below never rejects a handler:
+// an enclosing call may expect its own unresolved payload.
+type HandlerResult<Handler> =
+  IsAny<Handler> extends true
+    ? never
+    : Handler extends (...args: never) => infer R
+      ? R | OverloadResult<Handler>
+      : never;
+
+// Read case by case: a union of handlers would leave a conditional unresolved in generic code.
+type CaseResults<Names extends keyof Out, Out, Handlers, Expected> = {
+  [Name in Names]: Name extends keyof Handlers
+    ? 0 extends 1 & Handlers[Name]
+      ? Expected
+      : Out[Name] | OverloadResult<Handlers[Name]>
+    : unknown extends Handlers
+      ? Expected
+      : Out[Name];
+}[Names];
+
+// ThisType also contributes Object's members, which would hide handlers named like them.
+type NoReceiver<Names extends string> = [
+  Names & keyof typeof Object.prototype,
+] extends [never]
+  ? ThisType<void>
+  : unknown;
 
 type VariantFamilyDeclaration<
   TokenValue extends FamilyIdentity,
@@ -216,85 +280,62 @@ type VariantFamilyDeclaration<
 type VariantFamilyDeclarationProperty = "~selaws.variant.family";
 
 type VariantFamilyDeclarationOf<Family> =
-  VariantFamilyDeclarationProperty extends keyof Family
-    ? Family extends {
-        readonly "~selaws.variant.family"?: infer Declaration;
-      }
-      ? Exclude<Declaration, undefined>
-      : never
-    : never;
+  IsAny<Family> extends true
+    ? never
+    : VariantFamilyDeclarationProperty extends keyof Family
+      ? Family extends {
+          readonly "~selaws.variant.family"?: infer Declaration;
+        }
+        ? Exclude<Declaration, undefined>
+        : never
+      : never;
 
-/** Named public family contract; keeps consumer declaration emit portable. */
-export interface VariantFamily<
-  TokenValue extends FamilyIdentity,
-  Specs extends CaseSpecs,
-> {
-  readonly "~selaws.variant.family"?: VariantFamilyDeclaration<TokenValue, Specs>;
-  readonly tags: [CaseName<Specs>] extends [never]
-    ? readonly []
-    : readonly [CaseName<Specs>, ...CaseName<Specs>[]];
-  readonly make: Constructors<TokenValue, Specs>;
-  /**
-   * Eliminates this family under the shared Match law.
-   * Requires an explicit own data-function handler for every declared case
-   * and rejects undeclared handler keys (including on prebuilt objects).
-   */
-  readonly match: <const Handlers extends Matchers<Specs>>(
-    value: VariantValue<TokenValue, Specs>,
-    handlers: Handlers & NoInfer<ExactHandlerKeys<Handlers, CaseName<Specs>>>,
-  ) => MatchResult<Specs, Handlers>;
-}
-
-/** Extracts the closed value union produced by one Variant family declaration. */
-export type Variant<Family> =
+type ValueOf<Family> =
   VariantFamilyDeclarationOf<Family> extends infer Declaration
     ? Declaration extends VariantFamilyDeclaration<infer TokenValue, infer Specs>
-      ? VariantValue<TokenValue, Specs>
+      ? Variant.Tagged<TokenValue, Specs>
       : never
     : never;
 
-const unitSpec = Symbol.for("selaws.variant.unit") as UnitSpec;
-const payloadSpec = Symbol.for("selaws.variant.payload") as PayloadSpec<unknown>;
+// Intersected with the values it came from, it forms a new type, which keeps the user's
+// alias: a consumer's declarations and error messages name it instead of the private token.
+type BrandOf<Value> = [Value] extends [{ readonly "~selaws.variant": infer Brand }]
+  ? { readonly "~selaws.variant": Brand }
+  : unknown;
+
+type CaseOf<Value, Name> =
+  IsAny<Value> extends true ? never : Extract<Value, Readonly<{ tag: Name }>>;
+
+const unitSpec = Symbol.for("selaws.variant.unit") as Variant.UnitSpec;
+const payloadSpec = Symbol.for(
+  "selaws.variant.payload",
+) as Variant.PayloadSpec<unknown>;
 
 /** Declares one nullary Variant case. */
-export const unit: UnitSpec = unitSpec;
+export const unit: Variant.UnitSpec = unitSpec;
 
 /** Declares one Variant case carrying a payload of T. */
-export const payload = <T>(): PayloadSpec<T> => payloadSpec as PayloadSpec<T>;
-
-type RuntimeKind = "unit" | "payload";
+export const payload = <T>(): Variant.PayloadSpec<T> =>
+  payloadSpec as Variant.PayloadSpec<T>;
 
 const createFamily = <
   TokenValue extends FamilyIdentity,
   Entries extends readonly CaseEntry[],
 >(
-  token: TokenValue,
   entries: Entries,
-): VariantFamily<TokenValue, CaseSpecsFromEntries<Entries>> => {
-  void token;
-
+): Variant.Family<TokenValue, CaseSpecsFromEntries<Entries>> => {
   if (!Array.isArray(entries)) {
     throw new TypeError("Variant case declarations must be arrays.");
   }
 
-  const length = entries.length;
-  const kinds = new Map<string, RuntimeKind>();
-  const constructors: Record<string, unknown> = {};
+  const specs = new Map<unknown, CaseSpec>();
+  const constructors: [name: string, constructor: unknown][] = [];
 
-  for (let index = 0; index < length; index += 1) {
-    if (!Object.hasOwn(entries, index)) {
-      throw new TypeError("Variant case declarations must contain own case entries.");
-    }
-
+  for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index] as unknown;
 
-    if (
-      !Array.isArray(entry) ||
-      entry.length !== 2 ||
-      !Object.hasOwn(entry, 0) ||
-      !Object.hasOwn(entry, 1)
-    ) {
-      throw new TypeError("Variant cases must be own [name, spec] pairs.");
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      throw new TypeError("Variant cases must be [name, spec] pairs.");
     }
 
     const name = entry[0];
@@ -304,90 +345,38 @@ const createFamily = <
       throw new TypeError("Variant case names must be strings.");
     }
 
-    if (kinds.has(name)) {
-      throw new TypeError("Variant case names must be unique.");
+    if (spec !== unitSpec && spec !== payloadSpec) {
+      throw new TypeError(
+        "Variant cases must be declared with Variant.unit or Variant.payload().",
+      );
     }
 
-    if (spec === unitSpec) {
-      kinds.set(name, "unit");
-      Object.defineProperty(constructors, name, {
-        configurable: false,
-        enumerable: true,
-        value: () => ({ tag: name }),
-        writable: false,
-      });
-      continue;
-    }
-
-    if (spec === payloadSpec) {
-      kinds.set(name, "payload");
-      Object.defineProperty(constructors, name, {
-        configurable: false,
-        enumerable: true,
-        value: (value: unknown) => ({ tag: name, value }),
-        writable: false,
-      });
-      continue;
-    }
-
-    throw new TypeError(
-      "Variant cases must be declared with Variant.unit or Variant.payload().",
-    );
+    specs.set(name, spec);
+    constructors.push([
+      name,
+      spec === unitSpec
+        ? () => ({ tag: name })
+        : (value: unknown) => ({ tag: name, value }),
+    ]);
   }
 
-  Object.freeze(constructors);
+  const family: Variant.Family<TokenValue, CaseSpecsFromEntries<Entries>> = {
+    // Vocabulary owns uniqueness, so it receives every declared name.
+    tags: Vocabulary.define(constructors.map(([name]) => name) as never) as never,
+    make: Object.freeze(Object.fromEntries(constructors)) as never,
+    match: (
+      value: Readonly<{ tag: string; value?: unknown }>,
+      handlers: Readonly<Record<string, (this: void, value?: unknown) => never>>,
+    ): never => {
+      const { tag } = value;
+      const spec = specs.get(tag);
 
-  const family: VariantFamily<TokenValue, CaseSpecsFromEntries<Entries>> = {
-    tags: Object.freeze([...kinds.keys()]) as VariantFamily<
-      TokenValue,
-      CaseSpecsFromEntries<Entries>
-    >["tags"],
-    make: constructors as Constructors<TokenValue, CaseSpecsFromEntries<Entries>>,
-    match<const Handlers extends Matchers<CaseSpecsFromEntries<Entries>>>(
-      value: VariantValue<TokenValue, CaseSpecsFromEntries<Entries>>,
-      handlers: Handlers,
-    ): MatchResult<CaseSpecsFromEntries<Entries>, Handlers> {
-      if (
-        value === null ||
-        (typeof value !== "object" && typeof value !== "function")
-      ) {
-        throw new TypeError("Variant values must be tagged objects.");
-      }
-
-      const tagDescriptor = Object.getOwnPropertyDescriptor(value, "tag");
-      const tag =
-        tagDescriptor !== undefined && Object.hasOwn(tagDescriptor, "value")
-          ? tagDescriptor.value
-          : undefined;
-
-      if (typeof tag !== "string") {
-        throw new TypeError("Variant values must provide an own data tag.");
-      }
-
-      const kind = kinds.get(tag);
-
-      if (kind === undefined) {
+      if (spec === undefined) {
         throw new TypeError("Variant value has an undeclared case tag.");
       }
 
-      const handler = ownMatchHandler<(this: void, value?: unknown) => unknown>(
-        handlers,
-        tag,
-      );
-
-      if (kind === "unit") {
-        return handler() as MatchResult<CaseSpecsFromEntries<Entries>, Handlers>;
-      }
-
-      const valueDescriptor = Object.getOwnPropertyDescriptor(value, "value");
-      if (valueDescriptor === undefined || !Object.hasOwn(valueDescriptor, "value")) {
-        throw new TypeError("Variant payload cases must provide an own data value.");
-      }
-
-      return handler(valueDescriptor.value) as MatchResult<
-        CaseSpecsFromEntries<Entries>,
-        Handlers
-      >;
+      const handler = handlers[tag] as (this: void, value?: unknown) => never;
+      return spec === unitSpec ? handler() : handler(value.value);
     },
   };
 
@@ -417,12 +406,12 @@ export const define = <
 >(
   token: TokenValue & LocalVariantToken<TokenValue>,
   entries: Entries & ClosedCaseEntries<Entries>,
-): VariantFamily<TokenValue, CaseSpecsFromEntries<Entries>> => {
+): Variant.Family<TokenValue, CaseSpecsFromEntries<Entries>> => {
   if (typeof token !== "symbol") {
     throw new TypeError("Local Variant declarations require a symbol token.");
   }
 
-  return createFamily<TokenValue, Entries>(token, entries);
+  return createFamily<TokenValue, Entries>(entries);
 };
 
 /**
@@ -436,12 +425,12 @@ export const shared = <
 >(
   contract: Name & SharedVariantContract<Name>,
   entries: Entries & ClosedCaseEntries<Entries>,
-): VariantFamily<Name, CaseSpecsFromEntries<Entries>> => {
+): Variant.Family<Name, CaseSpecsFromEntries<Entries>> => {
   if (typeof contract !== "string") {
     throw new TypeError("Shared Variant declarations require a string contract.");
   }
 
-  return createFamily<Name, Entries>(contract, entries);
+  return createFamily<Name, Entries>(entries);
 };
 
 /**
@@ -450,8 +439,8 @@ export const shared = <
  */
 export const structural = <const Entries extends readonly CaseEntry[]>(
   entries: Entries & ClosedCaseEntries<Entries>,
-): VariantFamily<null, CaseSpecsFromEntries<Entries>> =>
-  createFamily<null, Entries>(null, entries);
+): Variant.Family<null, CaseSpecsFromEntries<Entries>> =>
+  createFamily<null, Entries>(entries);
 
 type VariantFacade = Readonly<{
   define: typeof define;
@@ -471,12 +460,73 @@ export const Variant: VariantFacade = Object.freeze({
 });
 
 export namespace Variant {
+  /** The spec of a case without a payload. */
+  export type UnitSpec = symbol & {
+    readonly "~selaws.variant.case": "unit";
+  };
+
+  /** The spec of a case that carries a payload of T. */
+  export type PayloadSpec<T> = symbol & {
+    readonly "~selaws.variant.case": "payload";
+    readonly "~selaws.variant.payload": T;
+  };
+
+  /** The value union of one declaration, or the selected members of it. */
+  export type Tagged<
+    TokenValue extends FamilyIdentity,
+    Specs extends CaseSpecs,
+    Name extends CaseName<Specs> = CaseName<Specs>,
+  > = RawVariantValue<Specs, Name> & FamilyBrand<TokenValue, Specs>;
+
+  /** Named public family contract; keeps consumer declaration emit portable. */
+  export type Family<TokenValue extends FamilyIdentity, Specs extends CaseSpecs> = {
+    readonly "~selaws.variant.family"?: VariantFamilyDeclaration<TokenValue, Specs>;
+    /** The case names in declaration order. */
+    readonly tags: Vocabulary<
+      [CaseName<Specs>] extends [never]
+        ? readonly []
+        : readonly [CaseName<Specs>, ...CaseName<Specs>[]]
+    >;
+    readonly make: Constructors<TokenValue, Specs>;
+    /**
+     * Eliminates this family under the shared Match law.
+     * Requires an explicit handler for every declared case
+     * and rejects undeclared handler keys (including on prebuilt objects).
+     */
+    readonly match: {
+      // On the function itself: detached, a unit case's match would otherwise pass for a
+      // payload case's, whose handler would then run without its payload.
+      readonly "~selaws.variant.cases"?: CaseKinds<Specs>;
+      <
+        Expected,
+        Out extends Readonly<Record<CaseName<Specs>, unknown>>,
+        Handlers = unknown,
+      >(
+        this: void,
+        value: Tagged<TokenValue, Specs>,
+        handlers: { readonly [Name in keyof Handlers]: Handlers[Name] } & {
+          readonly [Name in keyof Out]: CaseHandler<
+            Specs,
+            Name,
+            | (Out[Name] & NoInfer<Expected>)
+            | HandlerResult<Name extends keyof Handlers ? Handlers[Name] : never>
+            | OpenResult<Out[Name] & NoInfer<Expected>, Expected>,
+            Name extends keyof Handlers ? Handlers[Name] : never
+          >;
+        } & ListedHandlers<CaseName<Specs>, Handlers> &
+          NoReceiver<CaseName<Specs>>,
+      ): [Out] extends [Readonly<Record<CaseName<Specs>, unknown>>]
+        ? CaseResults<CaseName<Specs>, Out, Handlers, Expected>
+        : Expected;
+    };
+  };
+
   /** Extracts the closed value union produced by one Variant family. */
-  export type Value<Family> = import("./variant.js").Variant<Family>;
+  export type Value<Family> = ValueOf<Family> & BrandOf<ValueOf<Family>>;
 
   /** Extracts one named case from an exported Variant value union. */
   export type Case<
     Value extends Readonly<{ tag: string }>,
     Name extends Value["tag"],
-  > = Extract<Value, Readonly<{ tag: Name }>>;
+  > = CaseOf<Value, Name> & BrandOf<Value>;
 }

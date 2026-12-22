@@ -22,7 +22,7 @@ point. Public realization stays on the owner:
 Option.match
 Result.match
 Validation.match
-VariantFamily.match
+match of a Variant family
 ```
 
 ## 1. Owner-defined branch universe
@@ -56,73 +56,29 @@ Variant     every declared family case
 ```
 
 A narrowed Some, Ok, Valid, or Variant case does not reduce this obligation.
-Variant's handler key set must equal its declared case set for every union
-alternative. Implicit Object members such as `toString` do not count as
-explicit keys. TypeScript cannot prove own-data property provenance for all
-structural objects; the selected runtime check remains required.
+The handler object is one object type, not a union of alternatives. Variant's
+handler key set must equal its declared case set. Implicit Object members such as
+`toString` do not count as explicit keys. The types alone establish that every handler
+exists, so Match does not check it again at runtime.
 
-## 3. Selected own-data handler
+## 3. One selected handler
 
-The owning carrier determines exactly one selected branch.
-
-Match resolves exactly one property: the selected branch key. The selected
-handler must be an **own data property whose value is callable**.
-
-Resolution uses the equivalent of:
-
-```js
-Object.getOwnPropertyDescriptor(handlers, selectedKey)
-```
-
-and accepts only a data descriptor containing a function value.
+The owning carrier determines exactly one selected branch. Match reads the property
+named by that branch once, as ordinary JavaScript reads a property, and calls it once.
 
 Consequences:
 
-- inherited functions do not satisfy Match;
-- selected accessors do not satisfy Match and their getter is not executed;
-- unselected properties are not read, enumerated, or invoked;
-- Match does not walk the prototype chain;
-- Match does not enumerate the handler object merely to validate other keys.
-
-A JavaScript Proxy may observe or throw from the single selected
-`getOwnPropertyDescriptor` operation. That is native meta-object behavior, not
-an additional Match communication channel.
-
-When selected resolution succeeds, the handler is invoked exactly once.
+- a handler can be the property of an object literal, a method of a class instance, or
+  the value of a getter; as every callback, a method has no receiver, so it cannot use
+  `this`;
+- other properties are not read, enumerated, or invoked;
+- a handler missing at runtime, which only an assertion, `any`, or JavaScript can
+  cause, is JavaScript's own `TypeError` for calling a value that is not a function.
 
 ## 4. `__proto__` is ordinary key identity
 
-The string `"__proto__"` is not reserved by Match or Variant.
-
-The special case belongs to one JavaScript object-literal syntax:
-
-```js
-{
-  __proto__: handler
-}
-```
-
-That syntax changes the created object's prototype and does not create an own
-`"__proto__"` data property, so it does not satisfy Match.
-
-These forms do create own data-function properties:
-
-```js
-{
-  ["__proto__"]: handler
-}
-```
-
-```js
-{
-  __proto__() {
-    // ...
-  }
-}
-```
-
-Match has no `"__proto__"` runtime special case and never accepts an inherited
-prototype function as a handler.
+The string `"__proto__"` is not reserved by Match or Variant. Every way to write that
+key in an object literal provides its handler.
 
 ## 5. Payload correlation and arity
 
@@ -147,11 +103,10 @@ Match does not flatten, convert, accumulate, or reinterpret branch payloads.
 
 ## 6. Receiver neutrality
 
-Selaws does not supply the handler carrier as a callback receiver.
-
-The selected function is invoked as an ordinary callback without a
-library-defined `this` value. A function with its own explicit JavaScript
-binding, such as a bound function, keeps that native behavior.
+Match conforms to the package-wide callback receiver-neutrality law in
+[SEMANTICS.md §7](../SEMANTICS.md#7-completion-and-callback-law): the handler
+carrier is never supplied as `this`, while explicitly bound functions retain
+their native JavaScript binding.
 
 ## 7. Completion transparency
 
@@ -167,34 +122,23 @@ Promise return  -> native Promise value remains native
 Match does not capture exceptions, await Promises, introduce asynchronous
 carriers, or normalize handler return values.
 
-The static Match result remains a conservative union of participating handler
-return types. Finite overloaded handlers preserve their exposed alternatives.
-If TypeScript generic-callable reflection would cycle, Selaws may widen the
-affected callback result to `unknown` rather than impose an arbitrary overload
-count or exhaust compiler instantiation depth.
+The static Match result is the union of the handler return types under the
+package-wide callback typing rule in
+[SEMANTICS.md §7](../SEMANTICS.md#7-completion-and-callback-law).
 
-## 8. Runtime boundary ownership
+## 8. Runtime boundary
 
-The own-data selected-handler requirement is shared runtime Match law and is
-implemented consistently for Option, Result, Validation, and Variant.
+Match trusts the type of the value it eliminates, as every other operation on a carrier
+does: it reads the discriminant and the selected payload as ordinary properties.
 
-Additional runtime validation remains owner-specific.
+A Variant family additionally rejects a tag that it does not declare. Its case set grows
+with the application, so a stored or received value can carry a tag from another version,
+and that tag could name an inherited Object member of the handler object.
 
-Variant owns a runtime family declaration, so Variant additionally validates
-its tagged representation, declared case membership, and payload
-representation.
+## 9. Implementation
 
-Fixed structural owners do not acquire Variant's family decoder merely because
-they share Match handler resolution.
-
-## 9. Implementation sharing
-
-A shared law does not generally require one shared production abstraction.
-
-For selected-handler resolution, however, the runtime law is identical and a
-private shared helper reduces semantic drift without creating a public Match
-owner or dispatcher.
+Each owner implements its own Match, because the shared law leaves no runtime step to
+share. Common conformance tests enforce it.
 
 A future Match-capable owner must define its branch universe and payload
-correlation, conform to this selected-handler law, and keep any additional
-runtime validation with the owner that can establish it.
+correlation and conform to this law.

@@ -1,155 +1,144 @@
 import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
-import {
-  isBigint,
-  isBoolean,
-  isNumber,
-  isScalar,
-  isString,
-  isSymbol,
-  type NarrowSymbolSet,
-  type Scalar,
-  type SingleName,
-  type SingleSymbol,
-} from "./internal/scalar.js";
+import type { Scalar, SingleName, SingleSymbol } from "./internal/scalar.js";
 
 export type { Scalar } from "./internal/scalar.js";
 
-type EvidenceMarker = {
-  readonly "~selaws.evidence": true;
+/**
+ * A scalar about which stable facts are established.
+ *
+ * `Id` is a fact's `unique symbol` token type, or the literal string of an
+ * explicitly shared contract. A scalar carries the set of its facts, so
+ * intersecting two Evidence types states both.
+ */
+export type Evidence<T extends Scalar, Id extends symbol | string> = T & {
+  readonly "~selaws.evidence": Required<Record<Id, true>>;
 };
 
-/**
- * A stable fact established about a scalar value.
- *
- * Independent fact tokens occupy independent phantom properties, so evidence
- * composes while preserving existing identity and evidence on the same scalar.
- */
-export type Evidence<T extends Scalar, Fact extends symbol> = T & EvidenceKey<Fact>;
-
-type EvidenceKey<Fact extends symbol> = [Fact] extends [never]
-  ? never
-  : [Fact] extends [NarrowSymbolSet<Fact>]
-    ? { readonly [Key in Fact]: EvidenceMarker }
-    : never;
-
-type LocalEvidenceToken<Key extends symbol> =
-  IsAny<Key> extends true
+type LocalToken<Id extends symbol> =
+  IsAny<Id> extends true
     ? never
-    : [Key] extends [SingleSymbol<Key>]
-      ? unknown
-      : SelawsTypeError<"Local evidence requires a single unique symbol token. Use evidence.shared.* for string contracts.">;
+    : [Id] extends [never]
+      ? never
+      : [Id] extends [SingleSymbol<Id>]
+        ? unknown
+        : SelawsTypeError<"Local evidence requires a single unique symbol token. Use Evidence.shared.* for string contracts.">;
 
-type SharedEvidenceContract<Name extends string> =
-  IsAny<Name> extends true
+type SharedContract<Id extends string> =
+  IsAny<Id> extends true
     ? never
-    : [Name] extends [SingleName<Name>]
-      ? unknown
-      : SelawsTypeError<"Shared evidence requires a single literal string contract (e.g. 'domain/NonEmpty@1'). Use evidence.* for symbol tokens.">;
+    : [Id] extends [never]
+      ? never
+      : [Id] extends [SingleName<Id>]
+        ? unknown
+        : SelawsTypeError<"Shared evidence requires a single literal string contract (e.g. 'domain/NonEmpty@1'). Use Evidence.* for symbol tokens.">;
 
-type Establish<T extends Scalar, Fact extends symbol> = <Value extends T>(
-  value: Value,
-) => Evidence<Value, Fact>;
+type Predicate<T> = (this: void, value: T) => boolean;
+
+// A type guard narrows the declared carrier; any other predicate leaves it whole. The
+// predicate alone decides, so an expected type cannot claim a guard that does not run.
+type Guarded<T, P> = { by: P } extends {
+  by(this: void, value: unknown): value is infer Carrier;
+}
+  ? [P] extends [(this: void, value: infer Input) => boolean]
+    ? [Exclude<T, Input>] extends [never]
+      ? unknown extends Carrier
+        ? T
+        : [Carrier] extends [T]
+          ? Carrier
+          : Formed<T, Carrier>
+      : T
+    : T
+  : T;
+
+// An any condition may be a predicate, so it must select the checked signature.
+type AssertedTrue<Asserted> = IsAny<Asserted> extends true ? never : unknown;
 
 /**
- * Defines an owner-scoped formation boundary for one stable scalar fact.
+ * The part of an input type `V` that is a `T`, or `T` itself for any and unknown.
  *
- * Supplies a private `establish` function to `build` while preserving any
- * existing Identity or Evidence on the same scalar.
+ * While `V` is generic every branch still implies `V` (a conditional's true branch
+ * constrains its checked type), so generic callers keep their input type. An input
+ * already within `T` is returned as itself, which keeps its alias nameable in emit.
  */
-export function defineFact<T extends Scalar>() {
-  return function define<const Fact extends symbol, Api>(
-    token: Fact & LocalEvidenceToken<Fact>,
-    build: (establish: Establish<T, Fact>) => Api,
-  ): Api {
-    if (typeof token !== "symbol") {
-      throw new TypeError("Local evidence declarations require a symbol token.");
-    }
+type Formed<T, V> = [T] extends [V]
+  ? unknown extends V
+    ? T
+    : Extract<T, V>
+  : [V] extends [T]
+    ? V
+    : (T & V) | Extract<V, T> | Extract<T, V>;
 
-    if (typeof build !== "function") {
-      throw new TypeError("Evidence declaration builders must be functions.");
-    }
+type Declared<Declaration> =
+  IsAny<Declaration> extends true
+    ? never
+    : "~selaws.evidence.declaration" extends keyof Declaration
+      ? Extract<
+          Declaration["~selaws.evidence.declaration"],
+          { readonly "~selaws.evidence": unknown }
+        >
+      : never;
 
-    const establish = <Value extends T>(value: Value): Evidence<Value, Fact> => {
-      if (!isScalar(value)) {
-        throw new TypeError("Evidence establishment values must be scalars.");
-      }
-
-      return value as Evidence<Value, Fact>;
-    };
-
-    return build(establish);
+// Inferred, not indexed, so that it resolves in generic code.
+type BrandOf<Declaration> = Declaration extends {
+  readonly "~selaws.evidence.declaration"?: {
+    readonly "~selaws.evidence": infer Brand;
   };
 }
-
-type SharedEvidence<T extends Scalar, Name extends string> = T & {
-  readonly [Key in `~selaws.evidence:${Name}`]: true;
-};
-
-type Predicate<T> = (value: T) => boolean;
-
-type EvidenceDeclarationProperty = "~selaws.evidence.declaration";
-
-type LocalEvidenceDeclaration<T extends Scalar, Key extends symbol> = Readonly<{
-  kind: "local";
-  carrier: T;
-  key: Key;
-}>;
-
-type SharedEvidenceDeclaration<T extends Scalar, Name extends string> = Readonly<{
-  kind: "shared";
-  carrier: T;
-  name: Name;
-}>;
-
-type EvidenceDeclarationOf<Fact> = EvidenceDeclarationProperty extends keyof Fact
-  ? Fact extends {
-      readonly "~selaws.evidence.declaration"?: infer Declaration;
-    }
-    ? Exclude<Declaration, undefined>
-    : never
+  ? Brand
   : never;
 
-export interface LocalFact<T extends Scalar, Key extends symbol> {
-  readonly "~selaws.evidence.declaration"?: LocalEvidenceDeclaration<T, Key>;
-  <Value extends T>(value: Value): Evidence<Value, Key> | undefined;
-  (value: unknown): Evidence<T, Key> | undefined;
-}
+type LocalFactFactory<T extends Scalar> = {
+  /** Declares an establishment owned by the caller, who has established the fact. */
+  <const Id extends symbol, Asserted extends true>(
+    this: void,
+    token: Id & LocalToken<Id>,
+    asserted: Asserted & AssertedTrue<Asserted>,
+  ): Evidence.Open<T, Id>;
 
-export interface SharedFact<T extends Scalar, Name extends string> {
-  readonly "~selaws.evidence.declaration"?: SharedEvidenceDeclaration<T, Name>;
-  <Value extends T>(value: Value): SharedEvidence<Value, Name> | undefined;
-  (value: unknown): SharedEvidence<T, Name> | undefined;
-}
+  /** Declares a checked fact; `predicate` establishes it by returning exactly `true`. */
+  <const Id extends symbol, P extends Predicate<T>>(
+    this: void,
+    token: Id & LocalToken<Id>,
+    predicate: P,
+  ): Evidence.Checked<Guarded<T, P>, Id>;
+};
 
-/**
- * Declares a local scalar fact owned by a caller `unique symbol` and predicate.
- * Preserves existing Identity/Evidence on the checked scalar; returns `undefined` on failure.
- */
-type LocalFactFactory<T extends Scalar> = <const Key extends symbol>(
-  key: Key & LocalEvidenceToken<Key>,
-  predicate: Predicate<T>,
-) => LocalFact<T, Key>;
+type SharedFactFactory<T extends Scalar> = {
+  /** Declares an establishment owned by the caller, who has established the fact. */
+  <const Id extends string, Asserted extends true>(
+    this: void,
+    contract: Id & SharedContract<Id>,
+    asserted: Asserted & AssertedTrue<Asserted>,
+  ): Evidence.Open<T, Id>;
 
-/**
- * Declares a shared scalar fact using a literal string interoperability contract and predicate.
- */
-type SharedFactFactory<T extends Scalar> = <const Name extends string>(
-  contract: Name & SharedEvidenceContract<Name>,
-  predicate: Predicate<T>,
-) => SharedFact<T, Name>;
+  /** Declares a checked fact; `predicate` establishes it by returning exactly `true`. */
+  <const Id extends string, P extends Predicate<T>>(
+    this: void,
+    contract: Id & SharedContract<Id>,
+    predicate: P,
+  ): Evidence.Checked<Guarded<T, P>, Id>;
+};
 
-const makeFact =
-  <T extends Scalar>(
-    isCarrier: (value: unknown) => value is T,
-    expectedTokenKind: "string" | "symbol",
-  ) =>
-  (token: unknown, predicate: Predicate<T>) => {
-    if (typeof token !== expectedTokenKind) {
+const formation =
+  (carrier: string, tokenKind: "string" | "symbol") =>
+  (token: unknown, predicate: unknown) => {
+    if (typeof token !== tokenKind) {
       throw new TypeError(
-        expectedTokenKind === "symbol"
+        tokenKind === "symbol"
           ? "Local evidence declarations require a symbol token."
           : "Shared evidence declarations require a string contract.",
       );
+    }
+
+    // The literal true is the owner asserting the fact in place of a predicate.
+    if (predicate === true) {
+      return (value: unknown) => {
+        if (typeof value !== carrier) {
+          throw new TypeError(`Evidence establishment value must be a ${carrier}.`);
+        }
+
+        return value;
+      };
     }
 
     if (typeof predicate !== "function") {
@@ -157,18 +146,14 @@ const makeFact =
     }
 
     return (value: unknown) =>
-      isCarrier(value) && predicate(value) ? value : undefined;
+      typeof value === carrier && predicate(value) === true ? value : undefined;
   };
 
-const localFactFactory = <T extends Scalar>(
-  isCarrier: (value: unknown) => value is T,
-): LocalFactFactory<T> =>
-  makeFact(isCarrier, "symbol") as unknown as LocalFactFactory<T>;
+const local = <T extends Scalar>(carrier: string): LocalFactFactory<T> =>
+  formation(carrier, "symbol") as unknown as LocalFactFactory<T>;
 
-const sharedFactFactory = <T extends Scalar>(
-  isCarrier: (value: unknown) => value is T,
-): SharedFactFactory<T> =>
-  makeFact(isCarrier, "string") as unknown as SharedFactFactory<T>;
+const contract = <T extends Scalar>(carrier: string): SharedFactFactory<T> =>
+  formation(carrier, "string") as unknown as SharedFactFactory<T>;
 
 type SharedEvidenceFacade = Readonly<{
   bigint: SharedFactFactory<bigint>;
@@ -181,58 +166,66 @@ type SharedEvidenceFacade = Readonly<{
 type EvidenceFacade = Readonly<{
   bigint: LocalFactFactory<bigint>;
   boolean: LocalFactFactory<boolean>;
-  define: typeof defineFact;
   number: LocalFactFactory<number>;
   shared: SharedEvidenceFacade;
   string: LocalFactFactory<string>;
   symbol: LocalFactFactory<symbol>;
 }>;
 
-const shared: SharedEvidenceFacade = Object.freeze({
-  bigint: sharedFactFactory(isBigint),
-  boolean: sharedFactFactory(isBoolean),
-  number: sharedFactFactory(isNumber),
-  string: sharedFactFactory(isString),
-  symbol: sharedFactFactory(isSymbol),
-});
-
 /**
  * Stable scalar facts.
  *
- * Local factories require a caller-owned `unique symbol` token and predicate;
- * use `evidence.shared.*` for explicit cross-package string contracts.
- * Establishing a fact preserves existing Identity/Evidence on the same scalar,
- * while transformations producing a new scalar must re-establish facts.
+ * Local factories require a caller-owned `unique symbol` token and a predicate;
+ * use `Evidence.shared.*` for explicit cross-package string contracts. Passing
+ * `true` instead of a predicate yields the owner's own establishment operation;
+ * keep that one private to the declaring module.
  *
  * @example
  * ```ts
  * const nonEmptyKey: unique symbol = Symbol("NonEmpty");
- * const NonEmpty = evidence.string(nonEmptyKey, (s) => s.length > 0);
- * type NonEmptyString = evidence.Proven<typeof NonEmpty, string>;
+ * const NonEmpty = Evidence.string(nonEmptyKey, (s) => s.length > 0);
+ * type NonEmpty = Evidence.Value<typeof NonEmpty>;
  * ```
  */
-export const evidence: EvidenceFacade = Object.freeze({
-  bigint: localFactFactory(isBigint),
-  boolean: localFactFactory(isBoolean),
-  define: defineFact,
-  number: localFactFactory(isNumber),
-  shared,
-  string: localFactFactory(isString),
-  symbol: localFactFactory(isSymbol),
+export const Evidence: EvidenceFacade = Object.freeze({
+  bigint: local<bigint>("bigint"),
+  boolean: local<boolean>("boolean"),
+  number: local<number>("number"),
+  shared: Object.freeze({
+    bigint: contract<bigint>("bigint"),
+    boolean: contract<boolean>("boolean"),
+    number: contract<number>("number"),
+    string: contract<string>("string"),
+    symbol: contract<symbol>("symbol"),
+  }),
+  string: local<string>("string"),
+  symbol: local<symbol>("symbol"),
 });
 
-export namespace evidence {
-  /** Applies an evidence declaration's fact type to an existing scalar value. */
-  export type Proven<F, Value extends Scalar> =
-    EvidenceDeclarationOf<F> extends infer Declaration
-      ? Declaration extends LocalEvidenceDeclaration<infer T, infer Key>
-        ? Value extends T
-          ? Evidence<Value, Key>
-          : never
-        : Declaration extends SharedEvidenceDeclaration<infer T, infer Name>
-          ? Value extends T
-            ? SharedEvidence<Value, Name>
-            : never
-          : never
-      : never;
+export namespace Evidence {
+  // One call signature each: with overloads, assignability erases type parameters to
+  // any and would admit a checked formation where an open one is required.
+  /** Total formation: accepts exactly its carrier; a violated carrier type throws. */
+  export type Open<T extends Scalar, Id extends symbol | string> = {
+    readonly "~selaws.evidence.declaration"?: Evidence<T, Id>;
+    // A wider carrier would promise a total formation of values that throw.
+    readonly "~selaws.evidence.carrier"?: (this: void, carrier: T) => void;
+    <const V extends T>(this: void, value: V): Evidence<Formed<T, V>, Id>;
+  };
+
+  /** Partial formation: accepts any input; a rejected input is `undefined`. */
+  export type Checked<T extends Scalar, Id extends symbol | string> = {
+    readonly "~selaws.evidence.declaration"?: Evidence<T, Id>;
+    <const V>(this: void, value: V): Evidence<Formed<T, V>, Id> | undefined;
+  };
+
+  // The intersection repeats the brand to form a new type, which keeps the user's alias:
+  // a consumer's declarations and error messages name it instead of the private token.
+  /**
+   * The evidence-bearing scalar produced by an evidence declaration. Intersect it
+   * with an existing scalar type to state the fact about that type.
+   */
+  export type Value<Declaration> = Declared<Declaration> & {
+    readonly "~selaws.evidence": BrandOf<Declaration>;
+  };
 }

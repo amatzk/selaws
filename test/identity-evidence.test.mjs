@@ -1,78 +1,64 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { defineFact, evidence } from "../dist/evidence.js";
-import { defineIdentity, identity } from "../dist/identity.js";
+import { Evidence } from "../dist/evidence.js";
+import { Identity } from "../dist/identity.js";
 
-test("declaration-owned identity formation is representation preserving", () => {
-  const userIdKey = Symbol("UserId");
+test("an open formation is total on its carrier and throws outside it", () => {
+  const others = [1, 1n, true, Symbol("s"), {}, [], () => 1, null, undefined];
 
-  const UserId = defineIdentity()(userIdKey, (mint) => ({
-    fromString(value) {
-      return mint(value);
-    },
-  }));
+  for (const form of [
+    Identity.string(Symbol("i")),
+    Identity.shared.string("test/Id@1"),
+    Evidence.string(Symbol("e"), true),
+    Evidence.shared.string("test/Fact@1", true),
+  ]) {
+    assert.equal(form("value"), "value");
 
-  const input = "user-1";
-  const output = UserId.fromString(input);
-
-  assert.equal(output, input);
-  assert.equal(typeof output, "string");
+    for (const other of others) {
+      assert.throws(() => form(other), {
+        name: "TypeError",
+        message: /value must be a string\.$/,
+      });
+    }
+  }
 });
 
-test("declaration-owned fact establishment is representation preserving", () => {
-  const nonEmptyKey = Symbol("NonEmpty");
+test("a custom formation API composes a module-private open formation", () => {
+  const establish = Evidence.string(Symbol("Verified"), true);
+  const verify = async (value) =>
+    (await Promise.resolve(value.length > 3)) ? establish(value) : undefined;
 
-  const NonEmpty = defineFact()(nonEmptyKey, (establish) => ({
-    check(value) {
-      return value.length > 0 ? establish(value) : undefined;
-    },
-  }));
-
-  assert.equal(NonEmpty.check("value"), "value");
-  assert.equal(NonEmpty.check(""), undefined);
-});
-
-test("definition callbacks execute once and expose only their returned API", () => {
-  const identityKey = Symbol("Example");
-  let definitions = 0;
-
-  const Example = defineIdentity()(identityKey, (mint) => {
-    definitions += 1;
-
-    return Object.freeze({
-      create(value) {
-        return mint(value);
-      },
-    });
-  });
-
-  assert.equal(definitions, 1);
-  assert.deepEqual(Object.keys(Example), ["create"]);
-  assert.equal(Example.create(42), 42);
+  return Promise.all([verify("long"), verify("no")]).then((results) =>
+    assert.deepEqual(results, ["long", undefined]),
+  );
 });
 
 test("local facade domains form accepted values without wrappers", () => {
   const revisionKey = Symbol("RevisionId");
-  const RevisionId = identity.number(revisionKey);
+  const RevisionId = Identity.number(revisionKey);
 
   assert.equal(RevisionId(42), 42);
-  assert.equal(RevisionId("42"), undefined);
   assert.equal(Object.hasOwn(RevisionId, "~selaws.identity.declaration"), false);
 });
 
 test("checked local facade domains return undefined when their predicate rejects", () => {
   const userIdKey = Symbol("UserId");
-  const UserId = identity.string(userIdKey, (value) => value.startsWith("user_"));
+  const UserId = Identity.string(userIdKey, (value) => value.startsWith("user_"));
 
   assert.equal(UserId("user_1"), "user_1");
   assert.equal(UserId("order_1"), undefined);
   assert.equal(UserId(42), undefined);
 });
 
+test("only true accepts a value, not any truthy predicate result", () => {
+  assert.equal(Identity.string(Symbol("id"), () => 1)("a"), undefined);
+  assert.equal(Evidence.string(Symbol("fact"), () => 1)("a"), undefined);
+});
+
 test("local facade facts preserve representation and reject failed evidence", () => {
   const nonEmptyKey = Symbol("NonEmpty");
-  const NonEmpty = evidence.string(nonEmptyKey, (value) => value.length > 0);
+  const NonEmpty = Evidence.string(nonEmptyKey, (value) => value.length > 0);
 
   assert.equal(NonEmpty("value"), "value");
   assert.equal(NonEmpty(""), undefined);
@@ -81,8 +67,8 @@ test("local facade facts preserve representation and reject failed evidence", ()
 });
 
 test("shared facade contracts preserve transparent scalar representation", () => {
-  const SharedUserId = identity.shared.string("example.domain/UserId@1");
-  const SharedNonEmpty = evidence.shared.string(
+  const SharedUserId = Identity.shared.string("example.domain/UserId@1");
+  const SharedNonEmpty = Evidence.shared.string(
     "example.fact/NonEmpty@1",
     (value) => value.length > 0,
   );
@@ -93,82 +79,67 @@ test("shared facade contracts preserve transparent scalar representation", () =>
 });
 
 test("local and shared factories reject the wrong runtime token kinds", () => {
-  assert.throws(() => identity.string("example.domain/UserId@1"), /symbol token/);
-  assert.throws(() => identity.shared.string(Symbol("UserId")), /string contract/);
+  assert.throws(() => Identity.string("example.domain/UserId@1"), /symbol token/);
+  assert.throws(() => Identity.shared.string(Symbol("UserId")), /string contract/);
   assert.throws(
-    () => evidence.string("example.fact/NonEmpty@1", () => true),
+    () => Evidence.string("example.fact/NonEmpty@1", () => true),
     /symbol token/,
   );
   assert.throws(
-    () => evidence.shared.string(Symbol("NonEmpty"), () => true),
+    () => Evidence.shared.string(Symbol("NonEmpty"), () => true),
     /string contract/,
   );
-});
-
-test("low-level declarations validate runtime grammar before callbacks", () => {
-  let identityBuilds = 0;
-  let evidenceBuilds = 0;
-
-  assert.throws(
-    () =>
-      defineIdentity()("not-a-symbol", () => {
-        identityBuilds += 1;
-        return {};
-      }),
-    /symbol token/,
-  );
-  assert.equal(identityBuilds, 0);
-
-  assert.throws(
-    () =>
-      defineFact()("not-a-symbol", () => {
-        evidenceBuilds += 1;
-        return {};
-      }),
-    /symbol token/,
-  );
-  assert.equal(evidenceBuilds, 0);
-
-  assert.throws(
-    () => defineIdentity()(Symbol("Identity"), null),
-    /builders must be functions/,
-  );
-  assert.throws(
-    () => defineFact()(Symbol("Evidence"), null),
-    /builders must be functions/,
-  );
-
-  const IdentityApi = defineIdentity()(Symbol("IdentityValue"), (mint) => ({ mint }));
-  const EvidenceApi = defineFact()(Symbol("EvidenceValue"), (establish) => ({
-    establish,
-  }));
-
-  for (const scalar of ["value", 1, 1n, true, Symbol("value")]) {
-    assert.strictEqual(IdentityApi.mint(scalar), scalar);
-    assert.strictEqual(EvidenceApi.establish(scalar), scalar);
-  }
-
-  for (const nonScalar of [{}, [], () => 1, null, undefined]) {
-    assert.throws(() => IdentityApi.mint(nonScalar), /must be scalars/);
-    assert.throws(() => EvidenceApi.establish(nonScalar), /must be scalars/);
-  }
 });
 
 test("identity and evidence predicates are validated at declaration time", () => {
   const idKey = Symbol("Checked");
   const factKey = Symbol("Fact");
 
+  // An absent predicate is an open declaration; a broken one never becomes open.
   assert.throws(
-    () => identity.string(idKey, "not-a-function"),
+    () => Identity.string(idKey, undefined),
     /predicates must be functions/,
   );
   assert.throws(
-    () => identity.shared.string("example.domain/Checked@1", 1),
+    () => Identity.shared.string("test/Id@1", undefined),
     /predicates must be functions/,
   );
-  assert.throws(() => evidence.string(factKey, null), /predicates must be functions/);
+  assert.throws(() => Evidence.string(factKey), /predicates must be functions/);
+  assert.throws(() => Evidence.string(factKey, false), /predicates must be functions/);
+
   assert.throws(
-    () => evidence.shared.string("example.fact/Fact@1", {}),
+    () => Identity.string(idKey, "not-a-function"),
     /predicates must be functions/,
   );
+  assert.throws(
+    () => Identity.shared.string("example.domain/Checked@1", 1),
+    /predicates must be functions/,
+  );
+  assert.throws(() => Evidence.string(factKey, null), /predicates must be functions/);
+  assert.throws(
+    () => Evidence.shared.string("example.fact/Fact@1", {}),
+    /predicates must be functions/,
+  );
+});
+
+test("every checked scalar factory accepts exactly its own carrier", () => {
+  const samples = {
+    string: "s",
+    number: 1,
+    bigint: 1n,
+    boolean: true,
+    symbol: Symbol("s"),
+  };
+  for (const [kind, sample] of Object.entries(samples)) {
+    for (const form of [
+      Identity[kind](Symbol("i"), () => true),
+      Identity.shared[kind]("test/Id@1", () => true),
+      Evidence[kind](Symbol("e"), () => true),
+      Evidence.shared[kind]("test/Fact@1", () => true),
+    ]) {
+      for (const [other, value] of Object.entries(samples)) {
+        assert.strictEqual(form(value), other === kind ? sample : undefined);
+      }
+    }
+  }
 });

@@ -18,13 +18,14 @@ test("one snapshot owns membership and immutable enumeration", () => {
 });
 
 test("membership is SameValueZero, not coercion, and permits the empty vocabulary", () => {
-  const key = Symbol("key");
-  const v = define([0, NaN, 1n, true, "1", key]);
+  const v = define([0, NaN, 1n, true, "1"]);
   for (const item of v.values) assert.equal(v.has(item), true);
   assert.equal(v.has(-0), true);
   assert.equal(v.has(Number.NaN), true);
   assert.equal(v.has(1), false);
   assert.equal(v.has(Symbol("key")), false);
+  assert.throws(() => define([Symbol("key")]), /strings, numbers/);
+  assert.equal(Object.is(define([-0]).values[0], 0), true);
   assert.equal(v.has(false), false);
   assert.deepEqual(define([]).values, []);
   assert.equal(define([]).has(undefined), false);
@@ -32,7 +33,7 @@ test("membership is SameValueZero, not coercion, and permits the empty vocabular
   assert.throws(() => define([NaN, NaN]), /unique/);
 });
 
-test("declaration validation is based on own positions, not a replaceable iterator", () => {
+test("declaration validation is based on positions, not a replaceable iterator", () => {
   const entries = ["a", "b"];
   entries[Symbol.iterator] = function* () {
     yield "forged";
@@ -41,7 +42,7 @@ test("declaration validation is based on own positions, not a replaceable iterat
   assert.deepEqual(v.values, ["a", "b"]);
   assert.equal(v.has("forged"), false);
   assert.throws(() => define(null), /arrays/);
-  assert.throws(() => define(new Array(1)), /own members/);
-  assert.throws(() => define([{}]), /scalar/);
-  assert.throws(() => define([null]), /scalar/);
+  assert.throws(() => define(new Array(1)), /must be strings/);
+  assert.throws(() => define([{}]), /must be strings/);
+  assert.throws(() => define([null]), /must be strings/);
 });

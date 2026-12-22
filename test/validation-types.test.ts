@@ -1,9 +1,6 @@
-import {
-  Validation as RootValidation,
-  type Validation as RootValidationType,
-} from "../src/index.js";
+import { Validation as RootValidation } from "../src/index.js";
 import { none, some } from "../src/option.js";
-import { err, Result, type Result as ResultValue } from "../src/result/index.js";
+import { err, Result } from "../src/result.js";
 import {
   all,
   fromOption,
@@ -13,20 +10,10 @@ import {
   mapIssue,
   struct,
   type Validation,
-  type ValidationIssue,
-  type ValidationIssues,
-  type ValidationValue,
   valid,
 } from "../src/validation.js";
 
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? (<T>() => T extends B ? 1 : 2) extends <T>() => T extends A ? 1 : 2
-      ? true
-      : false
-    : false;
-
-type Assert<T extends true> = T;
+import type { Assert, Equal } from "./_type-assert.js";
 
 const literalValid = valid(1 as const);
 const literalInvalid = invalid("bad" as const);
@@ -37,8 +24,10 @@ type _InvalidShape = Assert<Equal<typeof literalInvalid, Validation<never, "bad"
 type _HeterogeneousInvalid = Assert<
   Equal<typeof heterogeneousInvalid, Validation<never, "bad" | 2>>
 >;
-type _ValueProjection = Assert<Equal<ValidationValue<Validation<number, "e">>, number>>;
-type _IssueProjection = Assert<Equal<ValidationIssue<Validation<number, "e">>, "e">>;
+type _ValueProjection = Assert<
+  Equal<Validation.Value<Validation<number, "e">>, number>
+>;
+type _IssueProjection = Assert<Equal<Validation.Issue<Validation<number, "e">>, "e">>;
 
 // @ts-expect-error Invalid must always contain at least one issue
 invalid();
@@ -51,7 +40,7 @@ if (input.valid) {
   // @ts-expect-error Valid carries no issues
   input.issues;
 } else {
-  const issues: ValidationIssues<"parse" | "range"> = input.issues;
+  const issues: readonly ["parse" | "range", ...("parse" | "range")[]] = input.issues;
   void issues;
   // @ts-expect-error Invalid exposes issues, not the old errors property
   input.errors;
@@ -80,12 +69,16 @@ const empty = all([] as const);
 type _Empty = Assert<Equal<typeof empty, Validation<readonly [], never>>>;
 
 const mutableValidationTuple: [Validation<number, "first">] = [first];
-// @ts-expect-error finite positional tuples must be readonly at the all boundary
-all(mutableValidationTuple);
+const mutableValidationTupleAll = all(mutableValidationTuple);
+type _MutableTuple = Assert<
+  Equal<typeof mutableValidationTupleAll, Validation<readonly [number], "first">>
+>;
 
 declare const broadValidations: Validation<number, "issue">[];
-// @ts-expect-error mutable arrays can be widened and changed before the all boundary
-all(broadValidations);
+const mutableValidationList = all(broadValidations);
+type _MutableList = Assert<
+  Equal<typeof mutableValidationList, Validation<readonly number[], "issue">>
+>;
 
 declare const readonlyBroadValidations: readonly Validation<number, "issue">[];
 const broadValidationList = all(readonlyBroadValidations);
@@ -142,7 +135,7 @@ declare const broadKey: string;
 struct([[broadKey, valid(1)]]);
 
 declare const broadSymbolKey: symbol;
-// @ts-expect-error declaration keys require one concrete symbol identity
+// @ts-expect-error a symbol does not name a struct field
 struct([[broadSymbolKey, valid(1)]]);
 
 // @ts-expect-error duplicate runtime keys do not define one struct field set
@@ -252,7 +245,7 @@ const mutableStructEntries: [readonly ["name", Validation<string, never>]] = [
 // @ts-expect-error mutable outer tuples can be widened and changed before struct
 struct(mutableStructEntries);
 
-declare const result: ResultValue<number, "result-issue">;
+declare const result: Result<number, "result-issue">;
 const validationFromResult = fromResult(result);
 type _FromResult = Assert<
   Equal<typeof validationFromResult, Validation<number, "result-issue">>
@@ -270,12 +263,12 @@ type _MissingOption = Assert<
 
 const resultFromOption = Result.fromOption(some(1), () => "missing" as const);
 type _ResultFromOption = Assert<
-  Equal<typeof resultFromOption, ResultValue<number, "missing">>
+  Equal<typeof resultFromOption, Result<number, "missing">>
 >;
 
 const validResultFromValidation = Result.fromValidation(valid(1 as const));
 type _ValidResultFromValidation = Assert<
-  Equal<typeof validResultFromValidation, ResultValue<1, never>>
+  Equal<typeof validResultFromValidation, Result<1, never>>
 >;
 
 const resultFromValidation = Result.fromValidation(
@@ -284,7 +277,7 @@ const resultFromValidation = Result.fromValidation(
 type _ResultFromValidation = Assert<
   Equal<
     typeof resultFromValidation,
-    ResultValue<never, ValidationIssues<"first" | "second">>
+    Result<never, readonly ["first" | "second", ...("first" | "second")[]]>
   >
 >;
 
@@ -294,7 +287,7 @@ type _NestedIssue = Assert<
 >;
 
 const rootValid: RootValidation<number, never> = RootValidation.valid(1);
-type _RootFacade = Assert<Equal<typeof rootValid, RootValidationType<number, never>>>;
+type _RootFacade = Assert<Equal<typeof rootValid, RootValidation<number, never>>>;
 
 void literalValid;
 void literalInvalid;
@@ -332,13 +325,77 @@ declare enum ValidationKeyEnum {
 // @ts-expect-error the named enum type is not the raw runtime property key
 struct([[ValidationKeyEnum.A, valid(1)]]);
 
+// Collectors read positions only; other array properties are neither outputs
+// nor a way to lose the element type.
 const decoratedCollectorInput = Object.assign([valid(1)] as const, {
   meta: valid("not a position"),
 });
-// @ts-expect-error collectors do not project arbitrary array properties
-all(decoratedCollectorInput);
-declare const extraArrayProperty: readonly ReturnType<typeof valid<number>>[] & {
-  readonly metadata?: string;
-};
-// @ts-expect-error optional metadata is not a positional output
-all(extraArrayProperty);
+const decoratedCollected = all(decoratedCollectorInput);
+type _DecoratedCollected = Assert<
+  Equal<typeof decoratedCollected, Validation<readonly number[], never>>
+>;
+
+// never collapses cleanly in ClosedStructEntries
+declare const neverEntries: never;
+const neverStruct = struct(neverEntries);
+void neverStruct;
+
+// never struct key is rejected as an invalid struct entry
+const neverKeyEntry: readonly [readonly [never, Validation<1, never>]] = [
+  [neverEntries, valid(1 as const)],
+];
+// @ts-expect-error never struct key cannot declare a concrete field name
+struct(neverKeyEntry);
+
+// The discriminant narrows, directly and as an inferred predicate.
+if (input.valid) {
+  const validVal: number = input.value;
+  void validVal;
+} else {
+  const invalidIssues: readonly ["parse" | "range", ...("parse" | "range")[]] =
+    input.issues;
+  void invalidIssues;
+}
+const firstIssues = [input]
+  .filter((validation) => !validation.valid)
+  .map(({ issues }) => issues[0]);
+type _FirstIssues = Assert<Equal<typeof firstIssues, ("parse" | "range")[]>>;
+
+declare const openEntries: readonly (readonly ["a", Validation<number, string>])[];
+// @ts-expect-error an open length does not define one exact product
+struct(openEntries);
+
+const decoratedEntries = Object.assign([["a", valid(1)]] as const, { meta: 1 });
+// @ts-expect-error extra properties hide the exact entry positions
+struct(decoratedEntries);
+
+// Every position contributes its issue type, not only the first.
+declare const mixedIssues: Readonly<{
+  valid: false;
+  issues: readonly ["neg", Readonly<{ code: 1 }>];
+}>;
+type _MixedIssue = Assert<
+  Equal<Validation.Issue<typeof mixedIssues>, "neg" | Readonly<{ code: 1 }>>
+>;
+mapIssue(mixedIssues, (issue) => {
+  // @ts-expect-error an object issue has no toUpperCase
+  return issue.toUpperCase();
+});
+
+// The keys are concrete, so a generic Validation is a valid entry.
+const pair = <V extends Validation<unknown, unknown>>(validation: V) =>
+  struct([
+    ["a", validation],
+    ["b", validation],
+  ]);
+declare const numeric: Validation<number, "e">;
+const paired = pair(numeric);
+type _Paired = Assert<
+  Equal<typeof paired, Validation<Readonly<{ a: number; b: number }>, "e">>
+>;
+
+// An explicit issue type is checked against every issue.
+const explicitIssue = invalid<"a" | "b">("a", "b");
+type _ExplicitIssue = Assert<Equal<typeof explicitIssue, Validation<never, "a" | "b">>>;
+// @ts-expect-error the issue is outside the explicit type
+invalid<"a" | "b">("c");

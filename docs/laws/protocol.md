@@ -1,4 +1,4 @@
-# Protocol laws
+# Protocol law
 
 Protocol owns one exact finite admissible labeled transition relation over
 application-owned scalar state and label identifiers.
@@ -22,8 +22,7 @@ const transitions = [
   ["paid", "ship", "shipped"],
 ] as const;
 
-const OrderProtocol =
-  Protocol.define(transitions);
+const OrderProtocol = Protocol.define(transitions);
 ```
 
 ## 1. Exact finite typed relation
@@ -61,7 +60,11 @@ declare one typed Protocol.
 
 This exactness keeps the static projections and runtime membership tied to the
 same declaration rather than treating the type as an upper approximation of a
-different runtime snapshot.
+different runtime snapshot. For the same reason `Protocol<Transitions>` is
+invariant: a declaration is not assignable to a relation type with wider or other
+transitions, because `targets` would then state the wrong result. Code that accepts
+several relations takes `<T extends readonly Protocol.Transition[]>(relation: Protocol<T>)`,
+or an object type with only the operations it calls.
 
 Runtime JavaScript callers do not have TypeScript tuple exactness. They may
 supply ordinary arrays; Protocol validates the concrete runtime grammar and
@@ -74,33 +77,30 @@ Protocol receives scalar identifiers and does not construct domain states,
 commands, events, or operations.
 
 A Protocol declaration does not define a complete state universe.
-`States<Transitions>` contains only source and target identifiers that occur
+`states` contains only source and target identifiers that occur
 in the exact relation.
 
 ## 3. Single static/runtime relation
 
-For an exact declaration, the same `Transitions` determines:
+For an exact declaration, the same transitions determine:
 
 ```text
-States<Transitions>
-Labels<Transitions>
-Next<Transitions, From, Label>
-Protocol.define(Transitions).allows(...)
+OrderProtocol.states
+OrderProtocol.labels
+OrderProtocol.targets(from, label)
+OrderProtocol.allows(from, label, to)
+Protocol.Targets<typeof OrderProtocol, From, Label>
 ```
 
-`Next` projects exactly the targets declared for one source/label pair. If
-`From` or `Label` is a union, the projected target union is existential: a
+`Protocol.Targets` is the type of `targets(from, label)`; its element type is the
+union of the targets declared for one source/label pair. If
+`From` or `Label` is a union, that target union is existential: a
 target occurs for at least one pair in those inputs. It does not establish
 admissibility for every pair. An application that requires every possible
 outcome to be admissible must check that universal condition separately.
 
 ```ts
-type AfterPay =
-  Next<
-    typeof transitions,
-    "pending",
-    "pay"
-  >;
+type AfterPay = Protocol.Targets<typeof OrderProtocol, "pending", "pay">[number];
 // "paid"
 ```
 
@@ -112,23 +112,45 @@ through a boolean call.
 Exact typed identifiers require agreement between static type equality and
 runtime SameValueZero. Distinct unique-symbol types can denote one registered
 symbol, and repeated evaluation of one declaration can produce distinct symbols
-of the same static type. Symbol types cannot justify exact typed projections.
-JavaScript callers still may supply concrete symbol values.
+of the same static type. Symbol types cannot justify exact typed projections, so
+`define` rejects a symbol state or label statically and with a `TypeError`.
 
 ### Runtime projections
 
-The immutable relation also exposes frozen arrays:
+The immutable relation also exposes:
 
-- `states`: every distinct source or target identifier in the relation.
-- `labels`: every distinct label in the relation.
-- `targets(from, label)`: every distinct admissible target of that pair.
+- `states`: the [Vocabulary](./vocabulary.md) of every source or target identifier.
+- `labels`: the Vocabulary of every label.
+- `targets(from, label)`: a frozen array of every distinct admissible target of
+  that pair.
 
 Membership in these projections follows the same SameValueZero relation as
-`allows`. A pair with no edge has an empty target array. Projections expose
-identifiers in first-occurrence order; order does not carry domain meaning.
-They do not declare isolated states or select a transition. The state and
-label arrays are non-empty in typed non-empty relations; target arrays may
-always be empty, and their element type is `Next`.
+`allows`. Projections expose identifiers in first-occurrence order; order does not
+carry domain meaning. They do not declare isolated states or select a transition.
+
+`states.has(input)` and `labels.has(input)` guard stored data with the declaration
+that owns it, so a restored identifier can be passed to `allows` and `targets`.
+
+For one state and one label the transitions fix the number of targets, and the type states it:
+
+```text
+no target         readonly []
+one target        readonly [T]
+several targets   readonly [T, ...T[]]
+```
+
+A state, label, or relation typed as a union selects one case at runtime that the type
+does not know, so the result is `readonly T[]`, which may be empty. A relation in which every
+declared pair has one target is a deterministic transition function.
+
+A loop that assigns a target back to the state it was read from needs an annotation,
+because TypeScript cannot infer a variable from itself:
+
+```ts
+type OrderState = (typeof OrderProtocol.states.values)[number];
+
+const next: OrderState | undefined = OrderProtocol.targets(state, "pay")[0];
+```
 
 ## 4. Label preservation
 
@@ -156,7 +178,8 @@ runtime.
 
 ## 6. Set semantics and equality
 
-Duplicate triples do not change admissibility. Declaration order is not
+A repeated triple states nothing new, so a declaration that contains one is
+rejected statically and at runtime. Declaration order is not
 semantic. Equal state/label projections alone do not determine equal edge
 relations. Neither reachability nor reflexive/transitive closure is implied
 by a single-step admissibility relation.
@@ -199,13 +222,7 @@ An admissible triple does not prove that a persisted or concurrently observed
 source state is still current.
 
 ```ts
-if (
-  OrderProtocol.allows(
-    observedState,
-    "pay",
-    "paid",
-  )
-) {
+if (OrderProtocol.allows(observedState, "pay", "paid")) {
   // A storage owner must still establish freshness
   // when applying a mutation.
 }

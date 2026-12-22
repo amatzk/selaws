@@ -1,25 +1,23 @@
-import {
-  Protocol as RootProtocol,
-  type Protocol as RootProtocolValue,
-} from "../src/index.js";
-import {
-  define,
-  type Label,
-  type Labels,
-  type Next,
-  Protocol,
-  type Protocol as ProtocolValue,
-  type States,
-  type Transition,
-} from "../src/protocol.js";
+import { Protocol as RootProtocol } from "../src/index.js";
+import { define, Protocol } from "../src/protocol.js";
 
-type Extends<Left, Right> = Left extends Right ? true : false;
-type Equal<Left, Right> =
-  (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2
-    ? true
-    : false;
-type Expect<T extends true> = T;
-type IsNever<T> = [T] extends [never] ? true : false;
+import type {
+  Equal,
+  Assert as Expect,
+  Extends,
+  IsNever,
+  Untyped,
+} from "./_type-assert.js";
+
+type States<T extends readonly Protocol.Transition[]> =
+  Protocol<T>["states"]["values"][number];
+type Labels<T extends readonly Protocol.Transition[]> =
+  Protocol<T>["labels"]["values"][number];
+type Next<
+  T extends readonly Protocol.Transition[],
+  From extends T[number][0 | 2],
+  Via extends T[number][1],
+> = Protocol.Targets<Protocol<T>, From, Via>[number];
 
 const orderTransitions = [
   ["pending", "pay", "paid"],
@@ -46,13 +44,8 @@ type _pendingDynamicNext = Expect<Equal<PendingDynamicNext, "paid" | "cancelled"
 const broadSourceTransitions: readonly [readonly [string, "pay", "paid"]] = [
   ["pending", "pay", "paid"],
 ];
-type _broadSourceHasNoProtocolStates = Expect<
-  IsNever<States<typeof broadSourceTransitions>>
->;
 // @ts-expect-error a broad source does not define one exact relation
 define(broadSourceTransitions);
-// @ts-expect-error Next is defined only over an exact finite relation
-type _broadSourceNext = Next<typeof broadSourceTransitions, "pending", "pay">;
 
 const broadLabelTransitions: readonly [readonly ["pending", string, "paid"]] = [
   ["pending", "pay", "paid"],
@@ -140,11 +133,15 @@ type _shiftWriteFailureNext = Expect<
   Equal<Next<typeof shiftWriteTransitions, "draft", "write_failed">, "write_failed">
 >;
 
-const protocolType: ProtocolValue<typeof orderTransitions> = OrderProtocol;
-const rootProtocolType: RootProtocolValue<typeof orderTransitions> = RootOrderProtocol;
-const facadeProtocolType: ProtocolValue<typeof orderTransitions> = FacadeOrderProtocol;
-const labelType: Label = "pay";
-const transitionType: Transition<"pending", "pay", "paid"> = ["pending", "pay", "paid"];
+const protocolType: Protocol<typeof orderTransitions> = OrderProtocol;
+const rootProtocolType: RootProtocol<typeof orderTransitions> = RootOrderProtocol;
+const facadeProtocolType: Protocol<typeof orderTransitions> = FacadeOrderProtocol;
+const labelType: OrderLabel = "pay";
+const transitionType: Protocol.Transition<"pending", "pay", "paid"> = [
+  "pending",
+  "pay",
+  "paid",
+];
 
 declare let dynamicLabel: OrderLabel;
 declare let dynamicTarget: OrderState;
@@ -185,10 +182,7 @@ define([[sourceSymbol, labelSymbol, targetSymbol]]);
 const registeredA: unique symbol = Symbol.for("same");
 const registeredB: unique symbol = Symbol.for("same");
 // @ts-expect-error distinct symbol types can denote the same runtime identifier
-define([
-  [registeredA, "go", "a"],
-  [registeredB, "go", "b"],
-]);
+define([[registeredA, "go", registeredB]]);
 
 declare let cyclicSource: "a" | "b";
 declare let cyclicTarget: "a" | "b";
@@ -244,7 +238,7 @@ import type { Next as RootNext } from "../src/index.js";
 type _rootNextUnavailable = RootNext;
 
 type _protocolIsStructural = Expect<
-  Extends<typeof OrderProtocol, ProtocolValue<typeof orderTransitions>>
+  Extends<typeof OrderProtocol, Protocol<typeof orderTransitions>>
 >;
 
 void protocolType;
@@ -260,25 +254,52 @@ void booleanMembership;
 void impossiblePendingPayTarget;
 
 type _projectedStates = Expect<
-  Equal<(typeof OrderProtocol.states)[number], OrderState>
+  Equal<(typeof OrderProtocol.states.values)[number], OrderState>
 >;
 type _projectedLabels = Expect<
-  Equal<(typeof OrderProtocol.labels)[number], OrderLabel>
+  Equal<(typeof OrderProtocol.labels.values)[number], OrderLabel>
 >;
 const targets = OrderProtocol.targets("pending", "pay");
-type _targets = Expect<Equal<typeof targets, readonly "paid"[]>>;
+type _targets = Expect<Equal<typeof targets, readonly ["paid"]>>;
+const onlyTarget: "paid" = targets[0];
+void onlyTarget;
+const branching = define([
+  ["draft", "review", "accepted"],
+  ["draft", "review", "rejected"],
+]);
+const branches = branching.targets("draft", "review");
+type _branches = Expect<
+  Equal<
+    typeof branches,
+    readonly ["accepted" | "rejected", ...("accepted" | "rejected")[]]
+  >
+>;
+declare const storedState: string;
+if (OrderProtocol.states.has(storedState)) {
+  const state: OrderState = storedState;
+  const next: readonly OrderState[] = OrderProtocol.targets(state, "pay");
+  void next;
+}
+declare const storedLabel: unknown;
+if (OrderProtocol.labels.has(storedLabel)) {
+  const label: OrderLabel = storedLabel;
+  void label;
+}
 const dynamicTargets = OrderProtocol.targets("pending", dynamicLabel);
 type _dynamicTargets = Expect<
   Equal<typeof dynamicTargets, readonly ("paid" | "cancelled")[]>
 >;
+declare const anyState: Untyped;
+const untypedTargets = OrderProtocol.targets(anyState, "pay");
+type _untypedTargets = Expect<Equal<typeof untypedTargets, readonly "paid"[]>>;
 const noTargets = OrderProtocol.targets("shipped", "pay");
-type _noTargets = Expect<Equal<typeof noTargets, readonly never[]>>;
+type _noTargets = Expect<Equal<typeof noTargets, readonly []>>;
 const emptyProtocol = define([]);
-type _emptyStates = Expect<Equal<typeof emptyProtocol.states, readonly []>>;
+type _emptyStates = Expect<Equal<typeof emptyProtocol.states.values, readonly []>>;
 // @ts-expect-error unknown source
 OrderProtocol.targets("missing", "pay");
 // @ts-expect-error projections cannot be mutated
-OrderProtocol.states.push("pending");
+OrderProtocol.states.values.push("pending");
 
 declare const booleanBrand: unique symbol;
 declare const brandedTrue: true & { readonly [booleanBrand]: true };
@@ -320,3 +341,95 @@ define([
   [1e-7, "go", 1e21],
   [-3.14, "go", 0],
 ]);
+
+// never collapses cleanly rather than leaking unknown through ClosedTransitions
+type _NeverProtocolStates = Expect<IsNever<States<never>>>;
+type _NeverProtocolLabels = Expect<IsNever<Labels<never>>>;
+
+// Enum members denote their literal runtime identity in projections.
+declare enum EnumState {
+  Pending = "pending",
+}
+const enumRelation = Protocol.define([["pending", "pay", "paid"]]);
+const enumTargets = enumRelation.targets(EnumState.Pending, "pay");
+type _EnumTargets = Expect<Equal<typeof enumTargets, readonly ["paid"]>>;
+
+// A repeated triple is a declaration error, also under SameValueZero.
+// @ts-expect-error duplicate triple
+define([
+  ["a", "go", "b"],
+  ["b", "go", "a"],
+  ["a", "go", "b"],
+]);
+// @ts-expect-error 0 and -0 are one state
+define([
+  [0, "go", "b"],
+  [-0, "go", "b"],
+]);
+define([
+  ["a|sb", "c", "d"],
+  ["a", "b|sc", "d"],
+]);
+
+// The relation projects without a separately hoisted declaration tuple.
+const Inline = Protocol.define([["open", "close", "closed"]]);
+type _InlineTargets = Expect<
+  Equal<Protocol.Targets<typeof Inline, "open", "close">, readonly ["closed"]>
+>;
+// @ts-expect-error unknown source
+type _InlineUnknown = Protocol.Targets<typeof Inline, "missing", "close">;
+
+const decoratedRelation = Object.assign([["open", "close", "closed"]] as const, {
+  meta: 1,
+});
+// @ts-expect-error extra properties hide the exact transition positions
+Protocol.define(decoratedRelation);
+
+// A union of relations selects one of them, so the number of targets is unknown.
+declare const eitherRelation:
+  | Protocol<readonly [readonly ["a", "go", "b"], readonly ["b", "stay", "b"]]>
+  | Protocol<readonly [readonly ["a", "stay", "b"], readonly ["b", "go", "b"]]>;
+type _EitherTargets = Expect<
+  Equal<Protocol.Targets<typeof eitherRelation, "a", "go">, readonly "b"[]>
+>;
+
+// A detached targets keeps its relation, even beside one over the same states.
+declare const stays: Protocol<
+  readonly [readonly ["a", "go", "a"], readonly ["b", "go", "b"]]
+>;
+declare const swaps: Protocol<
+  readonly [readonly ["a", "go", "b"], readonly ["b", "go", "a"]]
+>;
+// @ts-expect-error the relations differ
+export const swapped: typeof stays.targets = swaps.targets;
+declare const swapping: boolean;
+const eitherTarget = (swapping ? swaps.targets : stays.targets)("a", "go");
+type _EitherTarget = Expect<
+  Equal<typeof eitherTarget, readonly ["a"] | readonly ["b"]>
+>;
+
+// A relation type is exact: a wider one would state the wrong targets.
+type SwapState = "a" | "b";
+type WideRelation = Protocol<
+  readonly Protocol.Transition<SwapState, "go", SwapState>[]
+>;
+// @ts-expect-error an open relation type accepts no declaration
+export const widened: WideRelation = swaps;
+type LooseTargets = Protocol<
+  readonly [readonly ["a", "go", SwapState], readonly ["b", "go", SwapState]]
+>;
+// @ts-expect-error the transitions differ
+export const loosened: LooseTargets = swaps;
+// @ts-expect-error a detached targets keeps the relation exact
+export const widenedTargets: WideRelation["targets"] = swaps.targets;
+
+// Code over several relations is generic, or names the operations it calls.
+const countStates = <const T extends readonly Protocol.Transition[]>(
+  relation: Protocol<T>,
+): number => relation.states.values.length;
+countStates(swaps);
+type SwapPort = {
+  readonly allows: (from: SwapState, label: "go", to: SwapState) => boolean;
+  readonly targets: (from: SwapState, label: "go") => readonly SwapState[];
+};
+export const ports: readonly SwapPort[] = [swaps, stays];

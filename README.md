@@ -3,135 +3,71 @@
 Independent semantic primitives for TypeScript with explicit laws.
 
 Selaws gives common domain meanings small, separate owners instead of placing
-them behind one framework abstraction. You can introduce nominal scalar
-identity, establish stable facts, recognize finite scalar vocabularies, declare admissible transitions, define closed
-variants, model optional values, accumulate independent validation issues, and
-carry recoverable failures without changing ordinary JavaScript control flow.
+them behind one framework abstraction. Each owner has its own laws and focused
+import path. The package adds no workflow runtime, async carrier, schema
+decoder, or state store.
 
-| Owner | Question it answers | Typical code |
-| --- | --- | --- |
-| Identity | What scalar value is this? | `UserId("user_1")` |
-| Evidence | What stable fact is established about this scalar? | `NonEmpty(userId)` |
-| Vocabulary | Which scalar belongs to this finite universe? | `Status.has(input)` |
-| Protocol | Which labeled transition is admissible? | `OrderProtocol.allows("pending", "pay", "paid")` |
-| Variant | Which closed labeled alternative is this? | `Message.make.write("hello")` |
-| Option | Is a value present? | `Option.fromUndefined(value)` |
-| Validation | Which independent checks have issues? | `Validation.struct([["name", check], ...])` |
-| Result | Did a recoverable computation succeed? | `Result.ok(value)` / `Result.err(error)` |
+| Owner      | Question it answers                                | Typical code                                     |
+| ---------- | -------------------------------------------------- | ------------------------------------------------ |
+| Identity   | What scalar value is this?                         | `UserId("user_1")`                               |
+| Evidence   | What stable fact is established about this scalar? | `NonEmpty(userId)`                               |
+| Vocabulary | Which scalar belongs to this finite universe?      | `Status.has(input)`                              |
+| Protocol   | Which labeled transition is admissible?            | `OrderProtocol.allows("pending", "pay", "paid")` |
+| Variant    | Which closed labeled alternative is this?          | `Message.make.write("hello")`                    |
+| Option     | Is a value present?                                | `Option.fromUndefined(value)`                    |
+| Validation | Which independent checks have issues?              | `Validation.struct([["name", check], ...])`      |
+| Result     | Did a recoverable computation succeed?             | `Result.ok(value)` / `Result.err(error)`         |
 
-Each owner has its own laws and focused import path. The package does not add a
-workflow runtime, async carrier, schema decoder, or application state store.
-
-A useful reading classification is:
-
-```text
-Value / relation laws
-  Identity
-  Evidence
-  Vocabulary
-  Protocol
-  Variant
-
-Outcome algebras
-  Option
-  Validation
-  Result
-
-Shared laws
-  Match
-  declaration compatibility
-```
-
-This classification is only a navigation aid. It does not introduce
-inheritance, merge semantic owners, or imply dependencies between them; package
-co-location likewise does not merge their laws.
-
-Match is a first-class shared elimination law across the sum-like owners, not a
-separate owner or namespace:
-
-```text
-Option.match
-Result.match
-Validation.match
-VariantFamily.match
-```
-
-Each owning surface supplies the branch universe and payload meaning. Match
-requires total typed handling, resolves only an own data-function property for
-the selected branch, invokes it without a library-defined `this` receiver,
-and preserves ordinary return, throw, and Promise completion.
+`Option.match`, `Result.match`, `Validation.match`, and the `match` of a Variant
+family conform to one shared [Match law](./docs/laws/match.md) without introducing a
+separate `Match` namespace or dispatcher.
 
 ## Install
 
-Selaws is pre-1.0. During 0.x, APIs and semantics may change incompatibly;
-deprecated compatibility layers are intentionally kept minimal.
+Selaws is pre-1.0. During 0.x, APIs and semantics may change incompatibly.
 
 ```sh
 npm install selaws
 ```
 
-Selaws is ESM, emits ES2022 JavaScript, has zero runtime dependencies, and
-supports TypeScript 6 and 7. Package verification compiles the installed public
-surface with TypeScript 6.0.3 and the repository's pinned TypeScript 7 compiler,
-with `exactOptionalPropertyTypes` both disabled and enabled.
+ESM, ES2022 output, zero runtime dependencies, verified against TypeScript 6.0.3
+and TypeScript 7.1.2 with `exactOptionalPropertyTypes` both disabled and enabled.
 
-## Give scalar values domain identity
+## Identity
 
 ```ts
-import { identity } from "selaws/identity";
+import { Identity } from "selaws/identity";
 
 const userIdKey: unique symbol = Symbol("UserId");
 const orderIdKey: unique symbol = Symbol("OrderId");
 
-export const UserId = identity.string(userIdKey);
-export type UserId = identity.Value<typeof UserId>;
+export const UserId = Identity.string(userIdKey);
+export type UserId = Identity.Value<typeof UserId>;
 
-export const OrderId = identity.string(orderIdKey);
-export type OrderId = identity.Value<typeof OrderId>;
+export const OrderId = Identity.string(orderIdKey);
+export type OrderId = Identity.Value<typeof OrderId>;
 
-function loadUser(id: UserId) {}
+const loadUser = (id: UserId): void => {};
 
 loadUser(UserId("user_1"));
 // loadUser(OrderId("order_1")); // type error
+// OrderId(UserId("user_1")); // type error: a value has one identity
 ```
 
-Identity formation returns the original JavaScript primitive. The type records
-which domain identity the scalar carries.
+Formation returns the original primitive. Without a predicate it accepts exactly
+its carrier type; with one, `Identity.string(key, predicate)` accepts any input and
+returns `undefined` on rejection. Use `Identity.shared.*` for intentional
+cross-package contracts.
 
-Use a checked identity when formation itself owns a local condition:
-
-```ts
-const portKey: unique symbol = Symbol("Port");
-
-const Port = identity.number(
-  portKey,
-  (value) =>
-    Number.isInteger(value) &&
-    value >= 0 &&
-    value <= 65_535,
-);
-
-const port = Port(input);
-// Port | undefined
-```
-
-A bound `Symbol` is the default declaration-owned identity. Independent
-packages that intentionally need structural compatibility opt into an explicit
-contract with `identity.shared.*`. The same local/shared distinction applies
-to Evidence and Variant family identity.
-
-## Establish stable facts without replacing identity
+## Evidence
 
 ```ts
-import { evidence } from "selaws/evidence";
+import { Evidence } from "selaws/evidence";
 import type { UserId } from "./user-id.js";
 
 const nonEmptyKey: unique symbol = Symbol("NonEmpty");
 
-const NonEmpty = evidence.string(
-  nonEmptyKey,
-  (value) => value.length > 0,
-);
+const NonEmpty = Evidence.string(nonEmptyKey, (value) => value.length > 0);
 
 declare const id: UserId;
 
@@ -140,13 +76,12 @@ const checked = NonEmpty(id);
 if (checked !== undefined) {
   const stillUserId: UserId = checked;
 
-  type NonEmptyUserId =
-    evidence.Proven<typeof NonEmpty, UserId>;
+  type NonEmptyUserId = UserId & Evidence.Value<typeof NonEmpty>;
 }
 ```
 
-Evidence describes a stable fact about the same immutable scalar. Independent
-facts can accumulate while existing identity remains present.
+Evidence accumulates stable facts on the same immutable scalar while preserving
+existing identity and earlier evidence.
 
 ## Vocabulary
 
@@ -160,46 +95,34 @@ Status.has("open"); // true
 Status.values; // frozen readonly ["open", "closed"]
 ```
 
-Use a vocabulary when runtime membership and enumeration must agree with one
-closed scalar declaration. It adds no nominal brand, payload, or transition.
+Binds exact finite scalar membership (`SameValueZero`) and frozen enumeration
+to one declaration without adding nominal identity, payloads, or transitions.
 
-## Declare transition admissibility
+## Protocol
 
 ```ts
-import { Protocol, type Next } from "selaws/protocol";
+import { Protocol } from "selaws/protocol";
 
-const orderTransitions = [
+const OrderProtocol = Protocol.define([
   ["pending", "pay", "paid"],
   ["pending", "cancel", "cancelled"],
   ["paid", "ship", "shipped"],
-] as const;
+]);
 
-const OrderProtocol = Protocol.define(orderTransitions);
-
-type PendingPayNext =
-  Next<typeof orderTransitions, "pending", "pay">;
-// "paid"
+const [next] = OrderProtocol.targets("pending", "pay");
+// "paid": this state and label have exactly one target
 
 OrderProtocol.allows("pending", "pay", "paid"); // true
 OrderProtocol.allows("pending", "pay", "cancelled"); // false
+OrderProtocol.states.has("archived"); // false: guards a stored state
 ```
 
-Protocol owns the relation of admissible `[from, label, to]` triples. It does
-not own the current state, choose a target, dispatch an event, perform effects,
-persist state, or provide concurrency control.
+Protocol owns admissible `[from, label, to]` triples (including
+nondeterministic relations), the `states` and `labels` that occur in them as
+Vocabularies, and `targets(from, label)`. Current state, dispatch, effects, and persistence stay
+in your application.
 
-Typed Protocol declarations are exact finite relations: the outer relation is
-one finite readonly tuple and every `from`, `label`, and `to` member is one
-raw literal string, number, bigint or boolean, not a broad scalar type,
-phantom-branded value, enum member or symbol type. This keeps
-`Next` and runtime `allows` tied to the same relation snapshot.
-
-The frozen `OrderProtocol.states`, `OrderProtocol.labels`, and
-`OrderProtocol.targets(from, label)` expose projections of the same relation.
-The relation may be nondeterministic: one `(from, label)` pair may admit more
-than one target.
-
-## Define a closed labeled data vocabulary
+## Variant
 
 ```ts
 import { Variant } from "selaws/variant";
@@ -224,73 +147,24 @@ const size = Message.match(message, {
 });
 ```
 
-The finite case-entry tuple is the complete Variant family.
-`Message.tags` exposes its frozen case-name projection. Use
-`Variant.structural(entries)` instead of a token-owned family when the
-domain intentionally accepts ordinary tagged structural values; it preserves
-case correlation and total Match without asserting nominal family identity. `make.<case>`
-preserves the correlation between a tag and its payload. `Variant.Case<Value,
-Name>` extracts one reusable named member from the exported value union.
-`match` is exhaustive and rejects undeclared handler keys in typed TypeScript,
-so adding or removing a case exposes stale family-level matches.
+Values remain ordinary tagged objects (`{ tag: "quit" }`,
+`{ tag: "write", value: "hello" }`). Use `Variant.shared` for explicit
+cross-package contracts or `Variant.structural` for ordinary structural tagged
+unions.
 
-Variant values remain ordinary tagged JavaScript objects:
+## Option, Validation, and Result
 
-```ts
-Message.make.quit();
-// { tag: "quit" }
-
-Message.make.write("hello");
-// { tag: "write", value: "hello" }
-```
-
-## Represent reasonless absence with Option
-
-```ts
-import { Option } from "selaws/option";
-
-const nickname = Option.fromUndefined(row.nickname);
-
-const displayName = Option.unwrapOr(
-  nickname,
-  "Anonymous",
-);
-```
-
-Use Option when the whole meaning of the empty branch is “no value”. If absence
-needs a reason, that reason belongs in Result or in a domain-specific Variant.
-
-`some(undefined)` is still present. `Option.fromUndefined(undefined)` is
-absent. The distinction is explicit.
-
-## Accumulate independent issues with Validation
-
-```ts
-import { Validation } from "selaws/validation";
-
-const input = Validation.struct([
-  ["name", validateName(raw.name)],
-  ["email", validateEmail(raw.email)],
-]);
-
-if (!input.valid) {
-  console.log(input.issues);
-  // non-empty issue collection
-}
-```
-
-Validation combines checks that are already independently available. It keeps
-all issues in deterministic input order instead of stopping at the first
-failure.
-
-## Sequence recoverable work with Result
+- **Option** (`selaws/option`): explicit presence vs. reasonless absence
+  (`Option.some(undefined)` is distinct from `Option.none()`).
+- **Validation** (`selaws/validation`): accumulates every issue in order across
+  independently available checks (`Validation.all`, `Validation.struct`).
+- **Result** (`selaws/result`): recoverable success/error with fail-fast
+  composition and explicit capture of throwing code (`attempt`, `attemptAsync`).
 
 ```ts
 import { Result } from "selaws/result";
 
-const parsePort = (
-  text: string,
-): Result<number, "invalid-port"> => {
+const parsePort = (text: string): Result<number, "invalid-port"> => {
   const value = Number(text);
 
   return Number.isInteger(value) && value > 0 && value <= 65_535
@@ -299,132 +173,24 @@ const parsePort = (
 };
 ```
 
-Result represents one recoverable success or error. Dependent composition is
-fail-fast:
+Each carrier narrows by its discriminant (`if (parsed.ok)`,
+`options.filter((option) => option.some)`).
 
-```ts
-const user = await loadUser(userId);
-
-if (!user.ok) {
-  return user;
-}
-
-return loadAccount(user.value.accountId);
-```
-
-Selaws does not hide that control flow behind a generator or async Result
-runtime.
-
-## Move between owners at explicit boundaries
-
-A common application path is to accumulate independent input issues first, then
-enter dependent Result-based work:
-
-```ts
-const input = Validation.struct([
-  ["userId", validateUserId(raw.userId)],
-  ["email", validateEmail(raw.email)],
-]);
-
-const ready = Result.fromValidation(input);
-
-if (!ready.ok) {
-  return ready;
-}
-
-const user = await loadUser(ready.value.userId);
-
-if (!user.ok) {
-  return user;
-}
-
-return saveUser(user.value, ready.value.email);
-```
-
-A Result error can itself use a Variant-owned domain vocabulary:
-
-```ts
-const loadUserErrorKey: unique symbol = Symbol("LoadUserError");
-
-const LoadUserError = Variant.define(loadUserErrorKey, [
-  ["notFound", Variant.payload<{ id: string }>()],
-  ["storage", Variant.payload<{ cause: unknown }>()],
-]);
-
-type LoadUserError = Variant.Value<typeof LoadUserError>;
-
-type LoadUserResult =
-  Result<User, LoadUserError>;
-```
-
-Result owns recoverable success/failure. Variant owns which error alternative
-exists and which payload belongs to it. Neither owner absorbs the other's law.
-
-## Keep JavaScript completion and Promise visible
-
-Result capture helpers mark explicit boundaries around throwing APIs:
-
-```ts
-import { attempt } from "selaws/result";
-
-const parsed = attempt(
-  () => JSON.parse(text) as unknown,
-  (cause) => ({
-    kind: "invalid-json" as const,
-    cause,
-  }),
-);
-```
-
-`attempt` and `attemptAsync` translate the caller-side failures each boundary
-owns into Result data. Contract errors raised by `attempt` while enforcing its
-synchronous boundary remain abrupt. `orThrow` performs the reverse boundary
-when an Err should become a thrown JavaScript value.
-
-Promise remains the async owner:
-
-```ts
-Promise<Result<T, E>>
-Promise<Option<T>>
-Promise<Validation<T, E>>
-```
+Promise remains the async owner (`Promise<Result<T, E>>`,
+`Promise<Option<T>>`, `Promise<Validation<T, E>>`).
 
 ## Imports
 
 Use focused entry points when one owner dominates a module:
+`selaws/identity`, `selaws/evidence`, `selaws/vocabulary`, `selaws/protocol`,
+`selaws/variant`, `selaws/option`, `selaws/validation`, `selaws/result`.
 
-```text
-selaws/identity
-selaws/evidence
-selaws/vocabulary
-selaws/protocol
-selaws/variant
-selaws/option
-selaws/validation
-selaws/result
-```
-
-Use the root facades when several owners are intentionally composed at one
-application boundary:
-
-```ts
-import {
-  Option,
-  Protocol,
-  Result,
-  Validation,
-  Variant,
-  Vocabulary,
-} from "selaws";
-```
-
-Generic helper names such as `map`, `match`, `define`, and `Next` stay on
-focused subpaths so the semantic owner remains visible. Match is shared as a
-law rather than centralized as a dispatcher.
+Use root facades (`import { Option, Result, Validation, Variant } from "selaws"`)
+when several owners meet at one application boundary.
 
 ## Documentation
 
-- [Guide](./docs/GUIDE.md) — practical patterns and owner composition.
-- [API](./docs/API.md) — public exports and operation groups.
-- [Semantics](./docs/SEMANTICS.md) — package-wide normative ownership and shared laws.
-- [Laws](./docs/laws/) — normative owner laws and shared laws such as [Match](./docs/laws/match.md) and [Declaration compatibility](./docs/laws/declaration-compatibility.md).
+- [Guide](./docs/GUIDE.md) — practical design choices and owner composition.
+- [API](./docs/API.md) — public export index and compile-time diagnostic contract.
+- [Semantics](./docs/SEMANTICS.md) — package-wide normative laws and trust model.
+- [Laws](./docs/laws/) — owner laws and shared laws ([Match](./docs/laws/match.md), [Declaration compatibility](./docs/laws/declaration-compatibility.md)).

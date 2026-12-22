@@ -1,15 +1,13 @@
 import { Vocabulary as RootVocabulary } from "../src/index.js";
-import { Vocabulary, type Vocabulary as VocabularyType } from "../src/vocabulary.js";
+import { Vocabulary } from "../src/vocabulary.js";
 
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-type Expect<T extends true> = T;
+import type { Equal, Assert as Expect } from "./_type-assert.js";
 
 const Status = Vocabulary.define(["open", "closed"]);
 type Status = (typeof Status.values)[number];
 type _exact = Expect<Equal<typeof Status.values, readonly ["open", "closed"]>>;
 type _type = Expect<Equal<Status, "open" | "closed">>;
-const root: VocabularyType<readonly ["open", "closed"]> = RootVocabulary.define([
+const root: Vocabulary<readonly ["open", "closed"]> = RootVocabulary.define([
   "open",
   "closed",
 ]);
@@ -84,16 +82,15 @@ Status.values.push("open");
 void root;
 
 // @ts-expect-error widening the exact set would invalidate false-branch narrowing
-const widened: VocabularyType<readonly string[]> = Status;
+const widened: Vocabulary<readonly string[]> = Status;
 // @ts-expect-error one exact member cannot stand for an alternative member
-const alternative: VocabularyType<readonly ["open" | "other", "closed"]> = Status;
+const alternative: Vocabulary<readonly ["open" | "other", "closed"]> = Status;
 void widened;
 void alternative;
 
 const decorated = Object.assign(["a"] as const, { meta: 1 });
-const snapshot = Vocabulary.define(decorated);
-// @ts-expect-error only tuple members are snapshotted, not attached properties
-snapshot.values.meta;
+// @ts-expect-error extra properties hide the exact member positions
+Vocabulary.define(decorated);
 
 declare enum StringMember {
   A = "a",
@@ -106,3 +103,27 @@ Vocabulary.define([StringMember.A]);
 // @ts-expect-error same rule for numeric enums
 Vocabulary.define([NumericMember.A]);
 Vocabulary.define([1e-7, 1e21, -3.14, 0]);
+
+// The vocabulary type is usable directly in generic code.
+const pick = <const Members extends readonly string[]>(
+  vocabulary: Vocabulary<Members>,
+  value: unknown,
+): Members[number] | undefined => (vocabulary.has(value) ? value : undefined);
+const picked: "open" | "closed" | undefined = pick(Status, raw);
+void picked;
+
+declare const openLiterals: readonly "a"[];
+// @ts-expect-error an open length does not define one exact vocabulary
+Vocabulary.define(openLiterals);
+
+// A rejection by one vocabulary of a union would exclude the members of both.
+declare const either: Vocabulary<readonly ["open"]> | Vocabulary<readonly ["closed"]>;
+// @ts-expect-error select one vocabulary first
+either.has(raw);
+declare const basic: Vocabulary<readonly ["read"]>;
+declare const full: Vocabulary<readonly ["read", "write"]>;
+declare const admin: boolean;
+// @ts-expect-error a detached has keeps its vocabulary
+(admin ? full.has : basic.has)(raw);
+// @ts-expect-error a detached has keeps its vocabulary
+export const widenedHas: typeof full.has = basic.has;

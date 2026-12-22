@@ -7,14 +7,11 @@ that are already available and callers should receive every issue found in that
 pass.
 
 ```ts
-type ValidationIssues<E> =
-  readonly [E, ...E[]];
-
 type Validation<T, E> =
   | Readonly<{ valid: true; value: T }>
   | Readonly<{
       valid: false;
-      issues: ValidationIssues<E>;
+      issues: readonly [E, ...E[]];
     }>;
 ```
 
@@ -24,10 +21,7 @@ Every Invalid contains at least one issue. The constructor therefore requires
 one first issue.
 
 ```ts
-Validation.invalid(
-  "name-required",
-  "email-invalid",
-);
+Validation.invalid("name-required", "email-invalid");
 ```
 
 There is no empty Invalid state.
@@ -46,11 +40,10 @@ const form = Validation.struct([
 
 `Validation.all` traverses tuple positions in order. Complete success
 preserves the tuple shape. Failure concatenates every issue collection in input
-order while retaining each collection's internal order and duplicates. Typed
-input arrays must be readonly so array covariance cannot replace a Validation
-with one carrying a different value or issue type before the call. The output
-contains only positional values. Typed inputs with additional array properties
-are rejected; those properties are not collected.
+order while retaining each collection's internal order and duplicates. The output
+contains only positional values: other properties of an input array are not
+collected, and because TypeScript cannot list the positions of such an array, its
+output type is an array of the element type.
 
 `Validation.struct` performs the analogous product for one finite readonly tuple
 of readonly `[key, Validation]` entries. Typed keys are concrete raw string
@@ -65,24 +58,16 @@ stable keyed product. A union-valued key or alternative key at one tuple positio
 is rejected; the validation result or its data may still be a union. A readonly view
 over separately mutable backing data remains subject to the TypeScript trust
 model in [SEMANTICS.md](../SEMANTICS.md). Runtime JavaScript callers must supply one array of exact
-pairs, unique string/symbol keys, and structural Validation values with own
-branch fields. Large issue collections are accumulated iteratively.
+pairs with unique string keys. Large issue collections are accumulated iteratively.
 
 Validation does not schedule checks and does not run dependent work whose input
 does not yet exist.
 
 ## Match elimination
 
-Validation's Match branch universe is exactly Valid and Invalid.
-
-`Validation.match` conforms to the shared [Match law](./match.md). Valid
-passes its value. Invalid passes the complete non-empty issue collection as one
-handler payload; Match does not flatten or iterate that collection.
-
-Typed elimination requires both branches even when the input is narrowed. The
-selected handler must be an own data-function property, is invoked once without
-a library-defined receiver, and preserves ordinary return, throw, or Promise
-completion.
+Validation's Match branch universe is `Valid` (passes its value) and `Invalid`
+(passes the complete non-empty `issues` tuple as one payload without
+flattening). `Validation.match` conforms to the shared [Match law](./match.md).
 
 ## Mapping and fallback
 
@@ -107,8 +92,7 @@ other aggregate Err value remains one issue value rather than being spread.
 The reverse boundary is owned by Result:
 
 ```ts
-const ready =
-  Result.fromValidation(form);
+const ready = Result.fromValidation(form);
 ```
 
 That conversion carries Invalid's complete non-empty issue collection as one

@@ -1,69 +1,27 @@
 # Selaws semantics
 
-Selaws is one distribution package containing independent semantic owners.
-Package co-location does not merge their laws.
+Selaws is one distribution package containing eight independent semantic
+owners. Package co-location does not merge their laws.
 
-| Owner | Question |
-| --- | --- |
-| Identity | What scalar value is this? |
-| Evidence | What stable fact is established about this scalar? |
-| Vocabulary | Which scalar belongs to this finite universe? |
-| Protocol | Which labeled state transitions are admissible? |
-| Variant | Which closed labeled alternative is this, and what payload does it carry? |
-| Option | Is a value present? |
-| Validation | Which independently available checks have issues? |
-| Result | Did a recoverable computation succeed? |
+| Owner      | Question                                                                  | Law                                        |
+| ---------- | ------------------------------------------------------------------------- | ------------------------------------------ |
+| Identity   | What scalar value is this?                                                | [laws/identity.md](./laws/identity.md)     |
+| Evidence   | What stable fact is established about this scalar?                        | [laws/evidence.md](./laws/evidence.md)     |
+| Vocabulary | Which scalar belongs to this finite universe?                             | [laws/vocabulary.md](./laws/vocabulary.md) |
+| Protocol   | Which labeled state transitions are admissible?                           | [laws/protocol.md](./laws/protocol.md)     |
+| Variant    | Which closed labeled alternative is this, and what payload does it carry? | [laws/variant.md](./laws/variant.md)       |
+| Option     | Is a value present?                                                       | [laws/option.md](./laws/option.md)         |
+| Validation | Which independently available checks have issues?                         | [laws/validation.md](./laws/validation.md) |
+| Result     | Did a recoverable computation succeed?                                    | [laws/result.md](./laws/result.md)         |
 
-A useful reading classification is:
-
-```text
-Value / relation laws
-  Identity
-  Evidence
-  Vocabulary
-  Protocol
-  Variant
-
-Outcome algebras
-  Option
-  Validation
-  Result
-
-Shared laws
-  Match
-  declaration compatibility
-```
-
-This classification is only a navigation aid. It does not introduce
-inheritance, merge semantic owners, or imply dependencies between them; package
-co-location likewise does not merge their laws.
-
-The detailed owner contracts are:
-
-- [Identity](./laws/identity.md)
-- [Evidence](./laws/evidence.md)
-- [Vocabulary](./laws/vocabulary.md)
-- [Protocol](./laws/protocol.md)
-- [Variant](./laws/variant.md)
-- [Option](./laws/option.md)
-- [Validation](./laws/validation.md)
-- [Result](./laws/result.md)
-
-Cross-owner semantics can also be first-class shared laws without becoming new
-owners. The shared Match contract is [laws/match.md](./laws/match.md).
-Declaration-local versus explicit shared structural identity is governed by
-[declaration compatibility](./laws/declaration-compatibility.md).
-
-The [Guide](./GUIDE.md) shows application patterns. This file defines the
-shared package laws those patterns must preserve.
+Shared cross-owner laws: [Match](./laws/match.md) and
+[Declaration compatibility](./laws/declaration-compatibility.md).
+Application patterns live in [GUIDE.md](./GUIDE.md).
 
 ## 1. Semantic selection law
 
 Choose an owner by the meaning the application needs, not by implementation
-shape.
-
-A tagged union does not automatically imply Variant. Option, Validation, and
-Result are also sum-shaped, but their branches carry different laws:
+shape. Sum-shaped carriers have distinct laws:
 
 ```text
 Variant    closed alternative identity + correlated payload
@@ -72,356 +30,201 @@ Validation independent issue accumulation
 Result     recoverable success / fail-fast error
 ```
 
-Likewise, a list of state-like strings does not automatically imply Protocol.
-Protocol begins only when the application needs an admissible labeled relation
-between scalar identifiers. Vocabulary owns exact finite scalar membership and
-immutable enumeration when those must agree; it requires neither a transition
-nor a correlated payload.
-
-Using one owner as a carrier for another owner's meaning does not transfer the
-second owner's laws automatically.
+Vocabulary owns exact finite scalar membership and frozen enumeration; Protocol
+begins only when an admissible labeled transition relation is needed. Carrying
+one owner's value inside another never transfers the second owner's laws.
 
 ## 2. Ownership law
 
-Each primitive owns one dominant meaning. Similar implementation shapes do not
-create a shared semantic owner.
+Each primitive owns one dominant meaning. Cross-owner conversions live on the
+target owner because the conversion introduces the target meaning:
+`Result.fromOption`, `Result.fromValidation`, `Validation.fromOption`, and
+`Validation.fromResult`.
 
-Cross-owner operations are named on the target owner because the conversion
-introduces the target meaning:
+Besides these conversions one owner uses another in one case: a declaration that
+introduces a finite set of scalars exposes that set as a Vocabulary. These sets are
+the `states` and `labels` of a Protocol and the `tags` of a Variant family.
+Identity, Evidence, Vocabulary, and Option use no other owner.
 
-```text
-Result.fromOption
-Result.fromValidation
-
-Validation.fromOption
-Validation.fromResult
-```
-
-The source information preserved by each boundary is part of the target
-owner's law.
-
-Vocabulary is independent of the other owners and introduces no nominal identity.
-
-Protocol is independent of every other semantic owner. It consumes
-application-owned scalar identifiers without importing Identity, Evidence, or
-Variant meaning.
-
-Variant owns exact closed labeled alternatives and correlated payload
-formation. Option, Validation, and Result retain their presence, accumulation,
-and recoverable-failure meanings even when their carriers are also tagged
-unions.
-
-Identity and Evidence remain independent scalar meanings. Identity says which
-domain scalar this is. Evidence says which stable fact has been established
-about that same scalar.
-
-Each owner's operations are reachable through one frozen facade object:
-`identity` (with `identity.shared`), `evidence` (with `evidence.shared`),
-`Vocabulary`, `Protocol`, `Variant`, `Option`, `Validation`, and `Result`.
-The root entry re-exports the same objects as the focused entries. A facade's
-members cannot be replaced, added, or removed, so every consumer in a realm
-reaches the owner's own operations. Freezing a facade does not freeze the
-carrier values its operations return.
-
-Application code composes owners through ordinary typed values.
+Each owner's operations are exposed through one frozen facade object
+(`Identity` + `Identity.shared`, `Evidence` + `Evidence.shared`, `Vocabulary`,
+`Protocol`, `Variant`, `Option`, `Validation`, `Result`) shared identically by
+the root and focused entry points. Freezing a facade does not freeze carrier
+values returned by its operations. Every public type is an owner, a member of its
+owner's namespace, or `Scalar`.
 
 ## 3. Composition law
 
-Owner independence does not prohibit useful composition. It determines which
-owner is responsible for each statement.
+Owners compose through ordinary typed values while keeping responsibility
+boundaries intact:
 
-Examples:
-
-```text
-Identity + Evidence
-  UserId carrying a separately established NonEmpty fact
-
-Variant inside Result
-  Result<User, LoadUserError>
-  where LoadUserError is a closed Variant family
-
-Validation -> Result
-  independent field issues accumulate first,
-  then the complete issue collection becomes one Result error
-
-Variant label + Protocol
-  Variant owns event payload/case identity;
-  Protocol can use the scalar event tag as a transition label
-
-Promise<Result<T,E>>
-  Promise owns scheduling/awaiting;
-  Result owns recoverable success/error data
-```
-
-Composition must preserve those boundaries. A convenience helper that makes one
-owner silently perform another owner's job changes the semantic surface and
-requires its own owner justification.
+- `Identity + Evidence`: a scalar has at most one identity and any set of facts; establishing a fact never replaces the identity.
+- `Result<T, Variant>`: Result owns recoverable control; Variant owns the closed error vocabulary.
+- `Validation -> Result`: independent issues accumulate first, then cross into fail-fast flow via `Result.fromValidation`.
+- `Variant + Protocol`: Variant owns event payloads; Protocol uses the scalar tag as a transition label.
+- `Promise<Result<T, E>>`: Promise owns scheduling; Result owns recoverable success/error data.
 
 ## 4. Match law
 
-Match is the shared elimination law for Option, Result, Validation, and Variant.
-It is not another semantic owner and introduces no root value, type, dispatcher,
-or package subpath.
-
-The owning carrier determines the complete branch universe and the payload
-associated with each branch. Typed Match requires a handler for every branch in
-that universe even when the current value is already narrowed.
-
-For the selected branch, Match:
-
-```text
-resolves the selected handler only as an own data-function property
-invokes exactly one handler exactly once
-does not read, enumerate, or invoke unselected handler properties
-does not consult selected accessors or prototypes
-preserves the owner-defined branch payload and arity
-supplies no library-defined this receiver
-returns the selected handler completion unchanged
-```
-
-Therefore a returned Promise remains a native Promise and a thrown handler
-remains abrupt. Match does not capture, await, or normalize completion.
-
-Selected own-data handler resolution is shared runtime Match law. Runtime
-validation beyond that shared elimination boundary remains owner-specific.
-Variant can validate its runtime family representation because Variant owns a
-runtime case declaration. Fixed structural owners retain their own typed
-boundaries.
-
-The public grammar remains owner-scoped:
-
-```text
-Option.match
-Result.match
-Validation.match
-VariantFamily.match
-```
-
-A centralized `Match(value, handlers)` could not recover semantic ownership
-from transparent structural data, while `Match(owner, value, handlers)` would
-duplicate the owner and weaken TypeScript inference. Shared law therefore does
-not imply shared dispatch.
+Match is the shared elimination law for `Option.match`, `Result.match`,
+`Validation.match`, and the `match` of a Variant family. It introduces no root export,
+dispatcher, or `selaws/match` subpath. Every realization enforces typed
+totality, one read of the selected handler, owner-defined payload arity,
+receiver neutrality (§7), and completion transparency. See
+[laws/match.md](./laws/match.md) for the full contract.
 
 ## 5. Representation law
 
-Identity and Evidence enrich immutable JavaScript scalar values:
-
-```ts
-string | number | bigint | boolean | symbol
-```
-
-Successful formation returns that same primitive representation.
-
-Protocol uses those JavaScript scalar kinds as runtime state and label identifiers.
-Typed Protocol declarations require raw literal strings, numbers, bigints or booleans.
-`Protocol.define` snapshots that relation into private runtime membership.
-The runtime relation is not application state.
-
-Variant snapshots a finite case declaration into immutable family constructors
-and elimination behavior. Its values remain transparent tagged JavaScript
-objects:
-
-```ts
-{ tag: caseName }
-{ tag: caseName, value: payload }
-```
-
-Variant phantom family identity adds no runtime brand.
-
-Option, Validation, and Result also use ordinary structural object and array
-data. Their TypeScript `Readonly` contracts describe typed use; runtime values
-remain transparent JavaScript data.
-
-Transparent representation is not permission to bypass each owner's formation
-and boundary laws in typed application code.
+Identity and Evidence return the original immutable scalar
+(`string | number | bigint | boolean | symbol`). Protocol and Vocabulary
+snapshot finite scalar declarations into private runtime structures. Variant
+values are ordinary tagged objects (`{ tag }` or `{ tag, value }`) with no
+runtime brand. Option, Validation, and Result use ordinary unfrozen structural
+objects and arrays. Transparent representation is not permission to bypass an
+owner's typed formation laws.
 
 ## 6. Declaration compatibility law
 
-Declaration-owned identity is the default for Identity, Evidence, and nominal Variant.
-A caller-owned narrow symbol determines local declaration identity.
+Identity, Evidence, and nominal Variant default to declaration-owned
+`unique symbol` tokens (`same static token type => compatible`, description text
+non-semantic). Cross-package structural compatibility requires explicit opt-in
+(`Identity.shared.*`, `Evidence.shared.*`, `Variant.shared`) under one literal
+string contract. `Variant.structural` omits nominal family
+identity while retaining closed case correlation and total Match. See
+[laws/declaration-compatibility.md](./laws/declaration-compatibility.md).
 
-```text
-same static symbol token type       => compatible local declaration identity
-different static symbol token types => distinct local declaration identities
-symbol description text             => non-semantic
-```
+## 7. Completion and callback law
 
-Intentional structural interoperability is explicit:
+All Selaws inbound callbacks (transformation, recovery, fallback, predicate,
+conversion, and Match handlers) and all Selaws outbound callables
+(Identity/Evidence formations, `Vocabulary.has`,
+`Protocol.define(...).{allows,targets}`, and the `make.*` and `match` of a
+Variant family)
+are **receiver-neutral (`this: void`)**:
 
-```text
-identity.shared.*
-evidence.shared.*
-Variant.shared
-```
+- Selaws never supplies a carrier, facade, or handler object as `this`.
+- Inbound callbacks that require a specific `this` receiver are rejected
+  statically; explicitly `.bind()`-bound functions keep their native JavaScript
+  binding at runtime.
+- Outbound callables can be destructured or passed directly as higher-order
+  callbacks (e.g., `Option.filter(opt, Status.has)`) without losing behavior.
 
-Shared declarations use Selaws-owned package-copy-stable structural keys:
+Every inbound callback, Match handlers included, is typed by one rule:
 
-```text
-~selaws.identity:<Contract>
-~selaws.evidence:<Contract>
-~selaws.variant:<Contract>
-```
+- **Input.** The parameter type is the payload type of the carrier. Neither the
+  expected result type nor the callback's own annotation changes it.
+- **Output.** The result type is the union of what the callbacks return. A
+  generic callback is instantiated at its payload type. An overloaded callback
+  contributes the return type of every overload, because which overload runs is
+  not visible in its type. TypeScript exposes the last eight: beyond seven overloads it
+  contributes `unknown`, unless the eighth-last and seventh-last are identical, which
+  reads like a shorter list.
+- **Expected type.** An expected result type gives literals their context and is
+  checked against the output; it is never assumed.
+- **`any`.** A callback that returns `any` contributes `any`; a sequencing step
+  (`andThen`, `orElse`) that returns `any`, or is itself `any`, contributes `unknown`
+  payloads. Any other callback that is itself `any` contributes the expected type, or
+  `unknown` without one. None becomes `never`.
 
-The contract string is an interoperability assertion, not a display name.
-Selaws does not prove that two independent producers using the same contract
-have equivalent external business semantics.
+TypeScript limits what this rule can accept; each case below is rejected, never
+mistyped:
 
-Owner categories remain distinct. Reusing one local symbol or equal shared
-contract text does not make Identity imply Evidence or make either owner become
-Variant.
+- A sequencing step is inferred from one signature. An overloaded step whose
+  applicable overload is not the last one, or a union of steps with different
+  results, needs `(value) => step(value)`.
+- An expected type does not reach a literal returned by an `async` callback,
+  or a literal inside the array given to `*.all` or `Validation.struct` (as with
+  `Promise.all`); write `as const` there.
+- An expected type does not reach a literal two operations deep inside a step's callback,
+  as in `andThen(r, () => mapError(ok({ kind: "x" }), f))`; annotate the callback's
+  return type.
+- An expected type does not decide the type argument of a generic call inside a step's
+  result, as in `andThen(o, (id) => some(parse(id)))`; write `parse<User>(id)`.
+- Under an expected type, a method of an object literal that a callback returns cannot
+  read the object through `this`; annotate the callback's return type.
+- An expected type written with the type parameter that the step returns, as in
+  `(step: () => R): Option<Option.Value<R>> => Option.andThen(o, step)`, rejects the step;
+  store the result in a `const` first.
 
-Variant family markers additionally retain the exact closed case-name universe
-and case signatures needed for typed compatibility. Two shared Variant
-declarations with the same contract but different family signatures therefore
-remain incompatible.
+Explicit type arguments replace this inference: the callback is then checked only
+by TypeScript's own assignability, which accepts an overloaded function when one
+overload fits. Annotate the callback or the result instead. The same assignability
+lets an operation that is overloaded itself, such as `Option.filter` or
+`Result.attempt`, be assigned to a function type that promises a narrower result than
+they return, or that supplies other arguments: `options.map(Option.filter)` compiles
+and throws. Wrap an overloaded operation in an arrow function to have the call checked.
 
-`Variant.structural` explicitly omits a family identity marker. Its value
-compatibility follows ordinary TypeScript structural assignability. The
-closed case declaration still owns formation, case-name projection and total
-Match; structural compatibility is neither nominal family equivalence nor a
-named shared contract.
-
-Local factories require symbol tokens at runtime. Shared factories require
-string contracts. TypeScript additionally requires narrow symbols and concrete
-literal contracts.
-
-See [Declaration compatibility](./laws/declaration-compatibility.md).
-
-## 7. Completion law
-
-Ordinary transformation, recovery, fallback, predicate, conversion, and
-elimination callbacks follow JavaScript completion semantics. A thrown callback
-remains abrupt unless an explicit Result capture boundary owns the conversion.
-
-Side-effect-only observation stays in ordinary JavaScript control flow rather
-than introducing a separate carrier callback law.
-
-Result capture helpers are the explicit boundary that maps caller-thrown or
-rejected JavaScript completion into recoverable Result error data. Synchronous
-`attempt` separately rejects a callable returned `then`, and failure of its
-own one-time post-return `then` observation is a Result-owned contract
-`TypeError`; neither boundary-check failure becomes recoverable Result data.
+Ordinary callbacks follow JavaScript completion semantics: thrown exceptions
+remain abrupt and returned Promises remain native Promises. Side-effect-only
+observation stays in ordinary JavaScript control flow. Only `Result.attempt`
+and `Result.attemptAsync` translate caller throws/rejections into `Err`;
+`attempt`'s own post-return `then` check raises a Result-owned `TypeError`
+rather than calling `mapThrown`.
 
 ## 8. Async law
 
-Native Promise composition owns scheduling, awaiting, and rejection.
-
-```ts
-Promise<Result<T, E>>
-Promise<Option<T>>
-Promise<Validation<T, E>>
-```
-
-Selaws does not introduce an asynchronous carrier wrapper or an `AsyncResult`
-alias. Native `Promise<Result<T, E>>` is the canonical asynchronous spelling.
-
-Result does not introduce a generator or asynchronous control-flow runtime.
-Dependent async composition remains ordinary JavaScript control flow over
-`Promise<Result<T, E>>` values.
-
-Independent asynchronous work may be scheduled with Promise first and then
-combined by the relevant Selaws data owner.
+Native `Promise` owns scheduling, awaiting, and rejection
+(`Promise<Result<T, E>>`, `Promise<Option<T>>`, `Promise<Validation<T, E>>`).
+Selaws defines no `AsyncResult` wrapper, generator runtime, scheduler, retry
+policy, or cancellation model.
 
 ## 9. Information law
 
-Owner boundaries preserve information according to the target contract.
+Conversions preserve information according to the target contract and are not
+general inverses:
 
-- Option None gains an error only when converted to Result.
-- Option None gains an issue only when converted to Validation.
-- Invalid's complete non-empty issue collection becomes one Result error value.
-- One Result Err value becomes one Validation issue, even when that value is
-  itself an array.
-- Variant payloads remain attached to their declared case; conversion through
-  another owner must not erase that correlation unless that boundary explicitly
-  defines such a projection.
-- Protocol labels remain part of relation identity even when source and target
-  states are otherwise equal.
-
-Applications can state a different projection explicitly before or after an
-owner boundary. These conversions are not generally inverses: converting an
-Invalid to Result and back retains its issue list as one nested issue, rather
-than implicitly flattening it. Nullable projections likewise may identify
-Some(undefined) with None.
+- `Option` `None` gains an error/issue only via `Result.fromOption` or `Validation.fromOption`.
+- `Result.fromValidation` preserves `Invalid`'s entire non-empty `issues` tuple as one `Err` value.
+- `Validation.fromResult` turns one `Err` value into one issue, even if `Err` is an array.
+- `Option.unwrapOr(option, undefined)` identifies `Some(undefined)` with `None`; `null` likewise.
+- Variant payloads stay correlated with their case; Protocol labels stay part of triple identity.
 
 ## 10. Snapshot law
 
-Vocabulary, Protocol and Variant define immutable runtime declarations from
-caller-provided declaration data.
+`Vocabulary.define`, `Protocol.define`, and `Variant.{define,shared,structural}`
+snapshot caller-provided declaration tuples into immutable runtime state; later
+mutation of caller arrays never affects the defined declaration. Typed
+declarations require finite readonly tuples (and concrete raw literals for
+Vocabulary, Protocol, Variant case names, and `Validation.struct` keys).
+Vocabulary members, Protocol triples, Variant case names, and `Validation.struct`
+keys reject duplicates statically and at runtime. A declaration tuple carrying
+extra properties is rejected statically; its entries are read by position only.
 
-`Vocabulary.define` snapshots finite scalar positions.
+## 11. TypeScript and runtime trust model
 
-`Protocol.define` snapshots transition triples.
+Selaws separates runtime-enforced boundaries from TypeScript-trusted boundaries
+into four tiers:
 
-`Variant.define` snapshots case names and case kinds.
+| Tier                             | Scope                                                                                                                          | Runtime guarantee                                                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Declaration snapshots         | `Vocabulary.define`, `Protocol.define`, `Variant.{define,shared,structural}`, `Validation.struct`, Identity/Evidence factories | Validates token/contract kind, array and entry shape, scalar/string-key grammar, and uniqueness. Definitions are frozen snapshots. `Validation.struct` trusts each entry's Validation.                 |
+| 2. Variant tags                  | `match` of a Variant family                                                                                                    | Rejects a tag that the family does not declare.                                                                                                                                                        |
+| 3. Explicit abrupt boundaries    | `Result.attempt`, `Result.attemptAsync`                                                                                        | `attempt` reads the returned value's `then` once and rejects a function; `attemptAsync` delegates assimilation to native `await`.                                                                      |
+| 4. Trusted TypeScript boundaries | `Option`/`Result`/`Validation` combinators, `*.match`, `*.all`, erased payloads                                                | Trusts TypeScript carrier and handler types, and arrays (`*.all` and issue operations read positions `0..length-1` by index). Does not reify erased schemas, authorization, freshness, or persistence. |
 
-Vocabulary, Protocol and Variant typed declarations require readonly finite tuples and
-reject directly mutable declaration arrays. Typed Vocabulary declarations also
-reject duplicate members: raw literal types are canonical, so two positions
-with the same literal type denote SameValueZero-equal members (`0` and `-0`
-included). Protocol additionally requires one
-concrete scalar identity in every transition position; broad scalar spaces and
-unions do not denote one exact typed relation. This prevents static Protocol
-projections from becoming an upper approximation of a different concrete
-runtime snapshot. TypeScript can still create a readonly view over a separately
-mutable alias and mutate the same backing array before definition; that
-language-level unsound aliasing is governed by the trust model below.
+Static nominal distinctions do not invent distinct runtime values: TypeScript
+enums, `unique symbol` values (as data keys rather than declaration tokens),
+and phantom-branded primitives erase to raw scalars, so exact-equality
+declarations (`Vocabulary`, `Protocol`, `Variant` case names,
+`Validation.struct` keys) require raw literals. Assertions, `any`, and unsound
+mutable aliasing over readonly views can violate Tier 4 guarantees; formation
+APIs centralize honest introduction, and representation-changing operations
+(such as `-0` canonicalization in `Set`/`Map`) require re-establishing affected
+Evidence.
 
-At runtime, these owners snapshot caller-provided declaration data. Later
-mutation of caller-owned JavaScript arrays does not change the already-defined
-Vocabulary, Protocol or Variant family.
+Every `~selaws.*` property exists only in types. Reading one yields `undefined`, so a
+comparison or access through it proves nothing; go through the owner's operations.
+TypeScript also gives a `void` result and an `object` no overlap with any carrier, and
+an enum none with another enum, with a string-mapping type such as
+`Uppercase<string>`, or, in TypeScript 6, with a branded literal, whichever of the two
+is the carrier. The runtime value may still belong to the carrier, but a checked
+formation of any of them is typed as only `undefined`. Widen such a value to `unknown`
+or its scalar type first.
 
-Snapshotting the declaration does not freeze application payloads, application
-state, or external storage.
+`++` and `--` leave the type of a variable unchanged, so a `let` of an Identity or
+Evidence type keeps it although the number was never formed (`+= 1` is rejected). Hold
+formed values in `const` or `readonly` positions.
 
-## 11. TypeScript trust model
-
-Selaws validates runtime-observable declaration grammar that belongs to Selaws.
-That includes local/shared declaration token kind, Vocabulary member grammar and uniqueness, concrete Protocol runtime
-scalar entries, Variant declaration entry shape and duplicate-name/case-marker
-identity, `Validation.struct` entry/key grammar, and the selected Match
-handler's own-data-callable boundary.
-
-Selaws does not reify application meaning erased by TypeScript. In particular,
-runtime checks do not establish a `Variant.payload<User>()` object schema,
-authorization, persisted freshness, external provenance, or application
-normalization merely because a static type mentions those concepts.
-
-A static nominal distinction does not create another runtime declaration
-identity. When a Selaws declaration law depends on exact runtime equality
-of a vocabulary member, state, label, case name, or object key, the
-declaration uses the runtime-distinct scalar or property-key identity
-itself. TypeScript enum members with distinct nominal types can denote
-the same raw string or number; exact declarations require the underlying
-raw literal instead. Unique-symbol types need not correspond to runtime
-singletons; they are excluded from exact typed value/key declarations, not
-from static nominal declaration tokens. A phantom-branded primitive intersection
-such as an Identity or Evidence value still erases to the same primitive, so it
-cannot stand for a second exact Vocabulary or Protocol member, Variant case name, or
-`Validation.struct` key. Those typed declaration boundaries reject such
-phantom-only key distinctions rather than claiming runtime equality can preserve
-them.
-
-Selaws expresses semantic guarantees for values whose runtime state is still
-described by their ordinary TypeScript type. Native operations can change an
-observationally significant representation even while their generic type is
-unchanged (for example, signed zero in Set and Map keys). Re-establish affected
-facts at representation-changing boundaries. Formation APIs centralize honest
-introduction of phantom meaning. Assertions, `any`, and TypeScript's unsound mutable aliasing can break that
-relationship; Selaws does not reify erased static types at runtime. A readonly
-view is therefore trusted to describe the current backing value when it crosses
-a Selaws typed boundary.
-
-Protocol runtime membership establishes only whether one concrete triple was
-declared. It does not establish authorization, current-state freshness, or an
-atomic state mutation.
-
-Variant runtime formation establishes the selected declared case and preserves
-the supplied payload. Runtime payload schema validity still belongs to the
-application boundary that decoded or produced that value.
-
-Identity and Evidence predicates can validate their own scalar formation or
-fact condition. They are not general object-schema decoders.
-
-Runtime authorization, mutable freshness, revocation, schema decoding,
-normalization, persistence, version negotiation, and resource enforcement
-remain owned by application layers that can establish those facts at runtime.
+TypeScript takes every Identity and Evidence value to be truthy, although `false`, `0`,
+`0n`, and `""` can be formed: `flag && "yes"` is typed `"yes"` and may be `false`. Write
+`flag ? "yes" : false`.

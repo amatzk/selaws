@@ -2,17 +2,25 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Option } from "../dist/option.js";
-import { Result } from "../dist/result/index.js";
+import { Result } from "../dist/result.js";
 import { Validation } from "../dist/validation.js";
 import { Variant } from "../dist/variant.js";
 
 test("shared Match law selects one handler without supplying a receiver", () => {
   for (const [name, invoke, selectedKey, otherKey] of [
     ["Option", (arms) => Option.match(Option.some("option"), arms), "some", "none"],
+    ["Option", (arms) => Option.match(Option.none, arms), "none", "some"],
+    ["Result", (arms) => Result.match(Result.ok("result"), arms), "ok", "err"],
     ["Result", (arms) => Result.match(Result.err("result"), arms), "err", "ok"],
     [
       "Validation",
-      (arms) => Validation.match(Validation.invalid("validation"), arms),
+      (arms) => Validation.match(Validation.valid(1), arms),
+      "valid",
+      "invalid",
+    ],
+    [
+      "Validation",
+      (arms) => Validation.match(Validation.invalid(1), arms),
       "invalid",
       "valid",
     ],
@@ -76,72 +84,99 @@ test("shared Match law selects one handler without supplying a receiver", () => 
   assert.equal(receiver, undefined);
 });
 
-test("selected Match handlers must be own data functions", () => {
-  const Family = Variant.define(Symbol("MatchAccessorBoundary"), [
-    ["selected", Variant.payload()],
+test("Match accepts every handler object and value that its types accept", () => {
+  const Family = Variant.structural([
+    ["on", Variant.unit],
+    ["set", Variant.payload()],
   ]);
-
-  for (const [name, invoke, selectedKey] of [
-    ["Option", (arms) => Option.match(Option.some(1), arms), "some"],
-    ["Result", (arms) => Result.match(Result.ok(1), arms), "ok"],
-    ["Validation", (arms) => Validation.match(Validation.valid(1), arms), "valid"],
-    ["Variant", (arms) => Family.match(Family.make.selected(1), arms), "selected"],
-  ]) {
-    const inherited = Object.create({
-      [selectedKey]: () => "inherited",
-    });
-
-    assert.throws(
-      () => invoke(inherited),
-      /own data function/,
-      `${name} inherited handler`,
-    );
-
-    let getterCalls = 0;
-    const accessor = {};
-    Object.defineProperty(accessor, selectedKey, {
-      get() {
-        getterCalls += 1;
-        return () => "accessor";
-      },
-    });
-
-    assert.throws(
-      () => invoke(accessor),
-      /own data function/,
-      `${name} accessor handler`,
-    );
-    assert.equal(getterCalls, 0, name);
+  class Handlers {
+    some(value) {
+      return value;
+    }
+    get ok() {
+      return (value) => value;
+    }
+    get valid() {
+      return (value) => value;
+    }
+    set(value) {
+      return value;
+    }
+    on() {
+      return "on";
+    }
   }
+  const handlers = new Handlers();
+  assert.equal(Option.match(Option.some(1), handlers), 1);
+  assert.equal(Result.match(Result.ok(2), handlers), 2);
+  assert.equal(Validation.match(Validation.valid(3), handlers), 3);
+  assert.equal(Family.match(Family.make.set(4), handlers), 4);
+
+  class On {
+    get tag() {
+      return "on";
+    }
+  }
+  class SetTo {
+    get tag() {
+      return "set";
+    }
+    get value() {
+      return 5;
+    }
+  }
+  assert.equal(Family.match(new On(), handlers), "on");
+  assert.equal(Family.match(new SetTo(), handlers), 5);
 });
 
-test("selected handler descriptor lookup preserves native Proxy abrupt completion", () => {
-  const marker = new Error("descriptor trap");
-  let gets = 0;
-  let enumerations = 0;
-  const handlers = new Proxy(
-    {},
-    {
-      getOwnPropertyDescriptor() {
-        throw marker;
-      },
-      get() {
-        gets += 1;
-        throw new Error("ordinary property get was used");
-      },
-      ownKeys() {
-        enumerations += 1;
-        throw new Error("handler carrier was enumerated");
-      },
-    },
-  );
+test("a handler that has its own call property is itself what Match calls", () => {
+  const Family = Variant.structural([
+    ["on", Variant.unit],
+    ["set", Variant.payload()],
+  ]);
+  const handler = Object.assign((value) => value ?? "empty", { call: () => "wrong" });
+  const arms = { some: handler, none: handler, ok: handler, err: handler };
+  assert.equal(Option.match(Option.some(1), arms), 1);
+  assert.equal(Option.match(Option.none, arms), "empty");
+  assert.equal(Result.match(Result.ok(2), arms), 2);
+  assert.equal(Result.match(Result.err(3), arms), 3);
+  assert.equal(Validation.match(Validation.valid(4), { valid: handler }), 4);
+  assert.deepEqual(Validation.match(Validation.invalid(5), { invalid: handler }), [5]);
+  assert.equal(Family.match(Family.make.set(6), { set: handler }), 6);
+  assert.equal(Family.match(Family.make.on(), { on: handler }), "empty");
+});
 
-  assert.throws(
-    () => Option.match(Option.some(1), handlers),
-    (error) => error === marker,
-  );
-  assert.equal(gets, 0);
-  assert.equal(enumerations, 0);
+test("Match reads one handler once and nothing else of the handler object", () => {
+  const Family = Variant.structural([["value", Variant.payload()]]);
+  for (const [invoke, selected] of [
+    [(arms) => Option.match(Option.some(1), arms), "some"],
+    [(arms) => Option.match(Option.none(), arms), "none"],
+    [(arms) => Result.match(Result.ok(1), arms), "ok"],
+    [(arms) => Result.match(Result.err(1), arms), "err"],
+    [(arms) => Validation.match(Validation.valid(1), arms), "valid"],
+    [(arms) => Validation.match(Validation.invalid(1), arms), "invalid"],
+    [(arms) => Family.match(Family.make.value(1), arms), "value"],
+  ]) {
+    const seen = [];
+    const trap = (name) => () => {
+      throw new Error(name);
+    };
+    const handlers = new Proxy(
+      {},
+      {
+        get(_target, key) {
+          seen.push(key);
+          return () => "selected";
+        },
+        getOwnPropertyDescriptor: trap("getOwnPropertyDescriptor"),
+        has: trap("has"),
+        ownKeys: trap("ownKeys"),
+      },
+    );
+    assert.equal(invoke(handlers), "selected");
+    assert.deepEqual(seen, [selected]);
+    assert.throws(() => invoke({}), TypeError);
+  }
 });
 
 test("shared Match law preserves owner-defined branch payload and arity", () => {
@@ -391,4 +426,17 @@ test("Match returns arbitrary thenables unchanged", () => {
     }),
     thenable,
   );
+});
+
+test("nullary and valid Match arms receive no handler carrier", () => {
+  const seen = [];
+  function probe() {
+    seen.push(this);
+    return 0;
+  }
+  Option.match(Option.none(), { some: probe, none: probe });
+  Validation.match(Validation.valid(1), { valid: probe, invalid: probe });
+  const F = Variant.structural([["u", Variant.unit]]);
+  F.match(F.make.u(), { u: probe });
+  assert.deepEqual(seen, [undefined, undefined, undefined]);
 });

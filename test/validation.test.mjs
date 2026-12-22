@@ -2,147 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Option, Result, Validation } from "../dist/index.js";
-import { err, ok } from "../dist/result/index.js";
-
-test("Option constructors are structural ordinary data", () => {
-  const present = Option.some(1);
-  const absent = Option.none();
-
-  assert.deepEqual(present, { some: true, value: 1 });
-  assert.deepEqual(absent, { some: false });
-  assert.equal(Object.isFrozen(present), false);
-  assert.equal(Object.isFrozen(absent), false);
-});
-
-test("Option keeps Some(undefined) distinct from None", () => {
-  assert.deepEqual(Option.some(undefined), {
-    some: true,
-    value: undefined,
-  });
-  assert.deepEqual(Option.fromUndefined(undefined), Option.none());
-  assert.deepEqual(Option.fromUndefined(null), Option.some(null));
-  assert.deepEqual(Option.fromNullable(null), Option.none());
-  assert.deepEqual(Option.fromNullable(undefined), Option.none());
-  assert.deepEqual(Option.fromNullable(0), Option.some(0));
-  assert.deepEqual(Option.fromNullable(false), Option.some(false));
-  assert.deepEqual(Option.fromNullable(""), Option.some(""));
-});
-
-test("Option algebra touches only the selected branch", () => {
-  const present = Option.some(2);
-  const absent = Option.none();
-
-  assert.deepEqual(
-    Option.map(present, (value) => value * 3),
-    Option.some(6),
-  );
-  assert.strictEqual(
-    Option.map(absent, () => assert.fail()),
-    absent,
-  );
-
-  assert.deepEqual(
-    Option.andThen(present, (value) => Option.some(String(value))),
-    Option.some("2"),
-  );
-  assert.strictEqual(
-    Option.andThen(absent, () => assert.fail()),
-    absent,
-  );
-
-  assert.strictEqual(
-    Option.orElse(present, () => Option.some(9)),
-    present,
-  );
-  assert.deepEqual(
-    Option.orElse(absent, () => Option.some(9)),
-    Option.some(9),
-  );
-
-  assert.equal(
-    Option.match(present, {
-      some: (value) => value + 1,
-      none: () => 0,
-    }),
-    3,
-  );
-  assert.equal(
-    Option.match(absent, {
-      some: () => 0,
-      none: () => 4,
-    }),
-    4,
-  );
-
-  assert.equal(Option.unwrapOr(present, 7), 2);
-  assert.equal(Option.unwrapOr(absent, 7), 7);
-  assert.equal(
-    Option.unwrapOrElse(present, () => 7),
-    2,
-  );
-  assert.equal(
-    Option.unwrapOrElse(absent, () => 7),
-    7,
-  );
-});
-
-test("Option filter, flatten, all, and nullable exits preserve their laws", () => {
-  const present = Option.some(2);
-  const absent = Option.none();
-
-  assert.strictEqual(
-    Option.filter(present, (value) => value > 0),
-    present,
-  );
-  assert.deepEqual(
-    Option.filter(present, (value) => value < 0),
-    absent,
-  );
-  assert.strictEqual(
-    Option.filter(absent, () => assert.fail()),
-    absent,
-  );
-
-  assert.deepEqual(Option.flatten(Option.some(Option.some(1))), Option.some(1));
-  assert.deepEqual(Option.flatten(Option.some(absent)), absent);
-  assert.strictEqual(Option.flatten(absent), absent);
-
-  assert.deepEqual(
-    Option.all([Option.some(1), Option.some("two")]),
-    Option.some([1, "two"]),
-  );
-  assert.deepEqual(Option.all([Option.some(1), absent, Option.some(3)]), absent);
-  assert.deepEqual(Option.all([]), Option.some([]));
-
-  const hostileOptions = [Option.some(1), Option.some(2)];
-  hostileOptions[Symbol.iterator] = function* hostileIterator() {};
-  assert.deepEqual(Option.all(hostileOptions), Option.some([1, 2]));
-
-  assert.equal(Option.toUndefined(Option.some(null)), null);
-  assert.equal(Option.toUndefined(absent), undefined);
-  assert.equal(Option.toNullable(Option.some(undefined)), undefined);
-  assert.equal(Option.toNullable(absent), null);
-});
-
-test("Option callbacks leave thrown exceptions abrupt", () => {
-  const marker = new Error("option");
-
-  assert.throws(
-    () =>
-      Option.map(Option.some(1), () => {
-        throw marker;
-      }),
-    (caught) => caught === marker,
-  );
-
-  assert.throws(
-    () =>
-      Option.orElse(Option.none(), () => {
-        throw marker;
-      }),
-    (caught) => caught === marker,
-  );
-});
+import { err, ok } from "../dist/result.js";
 
 test("Validation constructors keep Invalid non-empty structural data", () => {
   const success = Validation.valid(1);
@@ -178,6 +38,11 @@ test("Validation maps values and each issue without changing issue order", () =>
     failure,
   );
 
+  assert.strictEqual(
+    Validation.mapIssue(success, () => assert.fail()),
+    success,
+  );
+
   const visited = [];
   assert.deepEqual(
     Validation.mapIssue(failure, (issue) => {
@@ -193,17 +58,6 @@ test("Validation maps values and each issue without changing issue order", () =>
   assert.deepEqual(
     Validation.mapIssue(hostileFailure, (issue) => issue.toUpperCase()),
     Validation.invalid("A", "B"),
-  );
-
-  const mutationSensitive = Validation.invalid("first", "second");
-  assert.deepEqual(
-    Validation.mapIssue(mutationSensitive, (issue) => {
-      if (issue === "first") {
-        mutationSensitive.issues.pop();
-      }
-      return issue.toUpperCase();
-    }),
-    Validation.invalid("FIRST", "SECOND"),
   );
 
   assert.deepEqual(
@@ -270,10 +124,10 @@ test("Validation struct preserves exact entry keys and order", () => {
     Validation.invalid("name-empty", "age-small", "age-range"),
   );
 
-  const symbolKey = Symbol("key");
-  const symbolResult = Validation.struct([[symbolKey, Validation.valid(42)]]);
-  assert.equal(symbolResult.valid, true);
-  assert.equal(symbolResult.value[symbolKey], 42);
+  assert.throws(
+    () => Validation.struct([[Symbol("key"), Validation.valid(42)]]),
+    /keys must be strings/,
+  );
 
   const protoResult = Validation.struct([["__proto__", Validation.valid("literal")]]);
   assert.equal(protoResult.valid, true);
@@ -292,7 +146,7 @@ test("Validation struct preserves exact entry keys and order", () => {
   );
   assert.throws(
     () => Validation.struct([[1, Validation.valid(1)]]),
-    /keys must be strings or symbols/,
+    /keys must be strings/,
   );
   assert.throws(
     () =>
@@ -302,89 +156,6 @@ test("Validation struct preserves exact entry keys and order", () => {
       ]),
     /keys must be unique/,
   );
-  assert.throws(
-    () => Validation.struct([["optional", undefined]]),
-    /entry value to be a Validation/,
-  );
-  assert.throws(
-    () => Validation.struct([["malformed", { issues: [], valid: false }]]),
-    /entry value to be a Validation/,
-  );
-  assert.throws(
-    () => Validation.struct([["legacy", { errors: ["legacy"], valid: false }]]),
-    /entry value to be a Validation/,
-  );
-
-  const sparseIssues = new Array(1);
-  assert.throws(
-    () =>
-      Validation.struct([["sparse-issues", { issues: sparseIssues, valid: false }]]),
-    /entry value to be a Validation/,
-  );
-
-  const inheritedIssues = new Array(1);
-  Object.setPrototypeOf(inheritedIssues, { 0: "polluted" });
-  assert.throws(
-    () =>
-      Validation.struct([
-        ["inherited-issues", { issues: inheritedIssues, valid: false }],
-      ]),
-    /entry value to be a Validation/,
-  );
-
-  const inheritedEntries = new Array(1);
-  Object.setPrototypeOf(inheritedEntries, {
-    0: ["value", Validation.valid(1)],
-  });
-  assert.throws(() => Validation.struct(inheritedEntries), /own entry positions/);
-
-  const inheritedPair = new Array(2);
-  Object.setPrototypeOf(inheritedPair, {
-    0: "value",
-    1: Validation.valid(1),
-  });
-  assert.throws(
-    () => Validation.struct([inheritedPair]),
-    /own \[key, Validation\] pairs/,
-  );
-
-  let errorReads = 0;
-  const unstable = {
-    valid: false,
-    get issues() {
-      errorReads += 1;
-      return errorReads === 1 ? ["issue"] : [];
-    },
-  };
-  assert.deepEqual(
-    Validation.struct([["unstable", unstable]]),
-    Validation.invalid("issue"),
-  );
-  assert.equal(errorReads, 1);
-
-  let lengthReads = 0;
-  const changingLength = new Proxy(["issue"], {
-    get(target, key, receiver) {
-      if (key === "length") {
-        lengthReads += 1;
-        return lengthReads === 1 ? 1 : 0;
-      }
-      return Reflect.get(target, key, receiver);
-    },
-  });
-  assert.deepEqual(
-    Validation.struct([
-      [
-        "changingLength",
-        {
-          issues: changingLength,
-          valid: false,
-        },
-      ],
-    ]),
-    Validation.invalid("issue"),
-  );
-  assert.equal(lengthReads, 1);
 
   const hostileIssues = ["iterated"];
   hostileIssues[Symbol.iterator] = function* hostileIterator() {};
@@ -408,16 +179,6 @@ test("Validation struct preserves exact entry keys and order", () => {
   entries[Symbol.iterator] = function* hostileIterator() {};
   assert.deepEqual(Validation.struct(entries), Validation.invalid("first", "second"));
 
-  const originalFromEntries = Object.fromEntries;
-  let fromEntriesIndependent;
-  Object.fromEntries = () => ({ forged: true });
-  try {
-    fromEntriesIndependent = Validation.struct([["value", Validation.valid(1)]]);
-  } finally {
-    Object.fromEntries = originalFromEntries;
-  }
-  assert.deepEqual(fromEntriesIndependent, Validation.valid({ value: 1 }));
-
   const pollutedKey = "__selaws_validation_struct_test__";
   let inheritedSetterCalls = 0;
   Object.defineProperty(Object.prototype, pollutedKey, {
@@ -434,34 +195,6 @@ test("Validation struct preserves exact entry keys and order", () => {
   }
   assert.equal(inheritedSetterCalls, 0);
   assert.deepEqual(pollutionIndependent, Validation.valid({ [pollutedKey]: 1 }));
-
-  const oldValid = Object.getOwnPropertyDescriptor(Object.prototype, "valid");
-  const oldIssues = Object.getOwnPropertyDescriptor(Object.prototype, "issues");
-  Object.defineProperty(Object.prototype, "valid", {
-    configurable: true,
-    value: false,
-  });
-  Object.defineProperty(Object.prototype, "issues", {
-    configurable: true,
-    value: ["polluted"],
-  });
-  try {
-    assert.throws(
-      () => Validation.struct([["polluted", {}]]),
-      /entry value to be a Validation/,
-    );
-  } finally {
-    if (oldValid === undefined) {
-      delete Object.prototype.valid;
-    } else {
-      Object.defineProperty(Object.prototype, "valid", oldValid);
-    }
-    if (oldIssues === undefined) {
-      delete Object.prototype.issues;
-    } else {
-      Object.defineProperty(Object.prototype, "issues", oldIssues);
-    }
-  }
 
   assert.deepEqual(Validation.struct([]), Validation.valid({}));
 });
@@ -495,6 +228,10 @@ test("Validation fallback exposes the whole issue group", () => {
 
   assert.equal(Validation.unwrapOr(Validation.valid(2), 9), 2);
   assert.equal(Validation.unwrapOr(failure, 9), 9);
+  assert.equal(
+    Validation.unwrapOrElse(Validation.valid(2), () => assert.fail()),
+    2,
+  );
   assert.equal(
     Validation.unwrapOrElse(failure, (issues) => issues.length),
     2,
@@ -561,4 +298,44 @@ test("Validation and conversion callbacks leave thrown exceptions abrupt", () =>
       }),
     (caught) => caught === marker,
   );
+});
+
+test("struct reads each Validation branch field exactly once", () => {
+  const reads = { valid: 0, value: 0 };
+  const carrier = {
+    get valid() {
+      reads.valid += 1;
+      return true;
+    },
+    get value() {
+      reads.value += 1;
+      return 1;
+    },
+  };
+  assert.deepEqual(Validation.struct([["a", carrier]]), Validation.valid({ a: 1 }));
+  assert.deepEqual(reads, { valid: 1, value: 1 });
+});
+
+test("accumulation keeps array-valued issues as single issues", () => {
+  const bad = Validation.invalid(["a", "b"]);
+  assert.deepEqual(Validation.struct([["k", bad]]).issues, [["a", "b"]]);
+  assert.deepEqual(Validation.all([bad]).issues, [["a", "b"]]);
+});
+
+test("issue operations read every position and return ordinary arrays", () => {
+  const sparse = ["a"];
+  sparse[2] = "c";
+  const gap = { valid: false, issues: sparse };
+  assert.deepEqual(Validation.all([gap]).issues, ["a", undefined, "c"]);
+  assert.deepEqual(Validation.mapIssue(gap, (issue) => issue ?? "none").issues, [
+    "a",
+    "none",
+    "c",
+  ]);
+
+  class Issues extends Array {}
+  const own = { valid: false, issues: Issues.of("a", "b") };
+  const mapped = Validation.mapIssue(own, (issue) => issue.toUpperCase()).issues;
+  assert.equal(Object.getPrototypeOf(mapped), Array.prototype);
+  assert.deepEqual(mapped, ["A", "B"]);
 });

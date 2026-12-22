@@ -39,8 +39,7 @@ fromNullable(null)        => None
 Falsy values such as `0`, `false`, and `""` remain present.
 
 ```ts
-const maybeName =
-  Option.fromUndefined(row.name);
+const maybeName = Option.fromUndefined(row.name);
 
 const label = Option.match(maybeName, {
   some: (name) => name,
@@ -50,17 +49,9 @@ const label = Option.match(maybeName, {
 
 ## Match elimination
 
-Option's Match branch universe is exactly Some and None.
-
-`Option.match` conforms to the shared [Match law](./match.md). Typed
-elimination requires both branches even when the current input is narrowed.
-Some passes its present value to the selected handler. None is nullary and
-passes zero arguments.
-
-Option owns the presence/absence meaning. Match owns the shared elimination
-behavior: the selected branch must be an own data-function property, exactly
-one receiver-neutral callback runs, unselected handlers are untouched, and the
-selected callback's ordinary JavaScript completion is preserved.
+Option's Match branch universe is `Some` (passes the present value) and `None`
+(nullary, zero arguments). `Option.match` conforms to the shared
+[Match law](./match.md).
 
 ## Composition
 
@@ -75,17 +66,13 @@ selected callback's ordinary JavaScript completion is preserved.
 `filter` keeps a present value only when its predicate accepts it.
 
 `all` combines already-materialized Options. It preserves tuple position when
-every input is Some; any None produces None. Typed input arrays must be readonly so array covariance cannot change element
-meaning behind the static type before the call. Inline array literals infer
-readonly tuples; broad `readonly Option<T>[]` inputs remain valid. The output
-contains only positional values. Typed inputs with additional array properties
-are rejected; those properties are not collected.
+every input is Some; any None produces None. The output contains only positional
+values: other properties of an input array are not collected, and because
+TypeScript cannot list the positions of such an array, its output type is an
+array of the element type.
 
 ```ts
-const pair = Option.all([
-  maybeFirst,
-  maybeLast,
-] as const);
+const pair = Option.all([maybeFirst, maybeLast]);
 ```
 
 ## Projection and ordinary observation
@@ -101,9 +88,4 @@ if (option.some) {
 Option does not add a fluent observation callback law.
 
 `unwrapOr` and `unwrapOrElse` leave Option by choosing a fallback value.
-
-`toUndefined` and `toNullable` leave Option by projecting None to a
-conventional JavaScript sentinel.
-
-These projections do not change the law of the Option value before the
-boundary.
+`Option.unwrapOr(option, undefined)` projects None to that JavaScript sentinel.

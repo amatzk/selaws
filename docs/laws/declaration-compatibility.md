@@ -22,22 +22,18 @@ symbol description text             => non-semantic
 Examples:
 
 ```ts
-const userIdKey: unique symbol =
-  Symbol("UserId");
+const userIdKey: unique symbol = Symbol("UserId");
 
-const UserId =
-  identity.string(userIdKey);
+const UserId = Identity.string(userIdKey);
 ```
 
 ```ts
-const messageKey: unique symbol =
-  Symbol("Message");
+const messageKey: unique symbol = Symbol("Message");
 
-const Message =
-  Variant.define(messageKey, [
-    ["quit", Variant.unit],
-    ["write", Variant.payload<string>()],
-  ]);
+const Message = Variant.define(messageKey, [
+  ["quit", Variant.unit],
+  ["write", Variant.payload<string>()],
+]);
 ```
 
 A duplicate compatible Selaws installation can agree with the same local
@@ -49,25 +45,18 @@ Independent packages that intentionally need structural compatibility can opt
 into one concrete string contract.
 
 ```ts
-const UserId =
-  identity.shared.string(
-    "example.domain/UserId@1",
-  );
+const UserId = Identity.shared.string("example.domain/UserId@1");
 ```
 
 ```ts
-const Message =
-  Variant.shared(
-    "example.protocol/Message@1",
-    [
-      ["quit", Variant.unit],
-      ["write", Variant.payload<string>()],
-    ],
-  );
+const Message = Variant.shared("example.protocol/Message@1", [
+  ["quit", Variant.unit],
+  ["write", Variant.payload<string>()],
+]);
 ```
 
 For Identity and Evidence, the owner category plus the concrete contract
-determines the structural phantom key.
+determines compatibility.
 
 For Variant, the owner category, contract, and exact family signature determine
 compatibility. Two shared Variant declarations with the same contract but
@@ -138,3 +127,24 @@ This does not guarantee inference for every TypeScript program. For example,
 a parameter that shadows a private unique-symbol token can prevent the
 compiler from naming that token; use a distinct token name or an explicit
 public return annotation.
+
+The token of a declaration in another module is private there, so name the projected
+type once (`export type UserId = Identity.Value<typeof UserId>`). Declarations and error
+messages in every module then print `UserId` where the type is passed on unchanged. A
+borrowing module that emits declarations needs its own annotation or name where
+TypeScript forms a type anew:
+
+- a formation result, a narrowed value, and the result of `Option.fromUndefined`,
+  `Option.fromNullable`, `Result.attemptAsync`, or a family's `match`: annotate the
+  exported constant or the return type of the exported function;
+- the result of an operation whose callback returns a Variant union: annotate the same
+  way, since annotating only the callback does not help;
+- an intersection or a case: name it first (`type NonEmptyUserId = UserId & NonEmpty`,
+  `type Write = Variant.Case<Message, "write">`);
+- a declaration, an operation, a family's `make` or `match`, or a facade assigned to a
+  new exported constant: re-export it (`export { define as declare } from
+  "selaws/variant"`) or annotate the constant with its own type (`export const
+  matchMessage: typeof Message.match = Message.match`).
+
+An exported generic wrapper of an Evidence declaration returns `any` for an `any`
+argument; give the wrapper a return type to keep the carrier.

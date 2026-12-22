@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evidence } from "../dist/evidence.js";
-import { identity } from "../dist/identity.js";
+import { Evidence } from "../dist/evidence.js";
+import { Identity } from "../dist/identity.js";
 import {
   Option as RootOption,
   Protocol as RootProtocol,
@@ -9,19 +9,25 @@ import {
   Validation as RootValidation,
   Variant as RootVariant,
   Vocabulary as RootVocabulary,
-  evidence as rootEvidence,
-  identity as rootIdentity,
+  Evidence as rootEvidence,
+  Identity as rootIdentity,
 } from "../dist/index.js";
+import * as optionModule from "../dist/option.js";
 import { Option } from "../dist/option.js";
+import * as protocolModule from "../dist/protocol.js";
 import { Protocol } from "../dist/protocol.js";
-import { Result } from "../dist/result/index.js";
+import * as resultModule from "../dist/result.js";
+import { Result } from "../dist/result.js";
+import * as validationModule from "../dist/validation.js";
 import { Validation } from "../dist/validation.js";
+import * as variantModule from "../dist/variant.js";
 import { Variant } from "../dist/variant.js";
+import * as vocabularyModule from "../dist/vocabulary.js";
 import { Vocabulary } from "../dist/vocabulary.js";
 
 const facades = [
-  [rootEvidence, evidence],
-  [rootIdentity, identity],
+  [rootEvidence, Evidence],
+  [rootIdentity, Identity],
   [RootOption, Option],
   [RootProtocol, Protocol],
   [RootResult, Result],
@@ -35,8 +41,22 @@ test("root and focused entries expose the same frozen owner facades", () => {
     assert.strictEqual(rootFacade, facade);
     assert.equal(Object.isFrozen(facade), true);
   }
-  assert.equal(Object.isFrozen(identity.shared), true);
-  assert.equal(Object.isFrozen(evidence.shared), true);
+  assert.equal(Object.isFrozen(Identity.shared), true);
+  assert.equal(Object.isFrozen(Evidence.shared), true);
+});
+
+test("each facade holds exactly the operations that its module exports", () => {
+  for (const [name, exports] of Object.entries({
+    Option: optionModule,
+    Protocol: protocolModule,
+    Result: resultModule,
+    Validation: validationModule,
+    Variant: variantModule,
+    Vocabulary: vocabularyModule,
+  })) {
+    const { [name]: facade, ...operations } = exports;
+    assert.deepEqual({ ...facade }, operations, name);
+  }
 });
 
 test("owner operations cannot be replaced or extended through a facade", () => {

@@ -46,13 +46,23 @@ test("definition snapshots transition input", () => {
   assert.equal(protocol.allows("b", "go", "c"), false);
 });
 
-test("duplicate triples do not change relation membership", () => {
-  const protocol = define([
-    ["a", "go", "b"],
-    ["a", "go", "b"],
-  ]);
-
-  assert.equal(protocol.allows("a", "go", "b"), true);
+test("a repeated triple is a declaration error under SameValueZero", () => {
+  assert.throws(
+    () =>
+      define([
+        ["a", "go", "b"],
+        ["a", "go", "b"],
+      ]),
+    /unique/,
+  );
+  assert.throws(
+    () =>
+      define([
+        [0, "go", "b"],
+        [-0, "go", "b"],
+      ]),
+    /unique/,
+  );
 });
 
 test("definition uses array positions rather than a replaceable iterator", () => {
@@ -94,18 +104,15 @@ test("SameValueZero applies to state and label identity", () => {
 });
 
 test("membership matches the declared relation across scalar identifier kinds", () => {
-  const stateSymbol = Symbol("state");
-  const labelSymbol = Symbol("label");
   const transitions = [
     ["a", "go", "b"],
     [1, true, 2],
     [Number.NaN, Number.NaN, "nan"],
-    [stateSymbol, labelSymbol, stateSymbol],
     [-0, "zero", 0],
   ];
   const protocol = define(transitions);
-  const states = ["a", "b", 1, 2, Number.NaN, "nan", stateSymbol, -0, 0];
-  const labels = ["go", true, Number.NaN, labelSymbol, "zero"];
+  const states = ["a", "b", 1, 2, Number.NaN, "nan", -0, 0];
+  const labels = ["go", true, Number.NaN, "zero"];
 
   const sameValueZero = (left, right) =>
     left === right || (Number.isNaN(left) && Number.isNaN(right));
@@ -136,73 +143,59 @@ test("runtime JavaScript callers must provide an array of exact triples", () => 
   assert.throws(() => define(null), /declarations must be arrays/);
   assert.throws(() => define([["a", "b"]]), /triples/);
   assert.throws(() => define([["a", "go", "b", "extra"]]), /triples/);
-
-  const saved = [0, 1, 2].map((index) =>
-    Object.getOwnPropertyDescriptor(Array.prototype, index),
-  );
-
-  try {
-    Object.defineProperty(Array.prototype, 0, {
-      configurable: true,
-      value: "a",
-      writable: true,
-    });
-    Object.defineProperty(Array.prototype, 1, {
-      configurable: true,
-      value: "go",
-      writable: true,
-    });
-    Object.defineProperty(Array.prototype, 2, {
-      configurable: true,
-      value: "b",
-      writable: true,
-    });
-
-    assert.throws(() => define(new Array(1)), /own transition entries/);
-    assert.throws(() => define([new Array(3)]), /own \[from, label, to\] triples/);
-  } finally {
-    for (let index = 0; index < saved.length; index += 1) {
-      const descriptor = saved[index];
-      if (descriptor === undefined) {
-        delete Array.prototype[index];
-      } else {
-        Object.defineProperty(Array.prototype, index, descriptor);
-      }
-    }
-  }
 });
 
 test("runtime JavaScript callers cannot declare aggregate identifiers", () => {
-  assert.throws(() => define([[{}, "go", "next"]]), /scalar identifiers/);
-  assert.throws(() => define([["current", {}, "next"]]), /scalar identifiers/);
-  assert.throws(() => define([["current", "go", {}]]), /scalar identifiers/);
+  assert.throws(() => define([[{}, "go", "next"]]), /must be strings/);
+  assert.throws(() => define([["current", {}, "next"]]), /must be strings/);
+  assert.throws(() => define([[Symbol("s"), "go", "next"]]), /must be strings/);
+  assert.throws(() => define([["current", "go", {}]]), /must be strings/);
 });
 
 test("projections are frozen, deduplicated snapshots of the same relation", () => {
   const entries = [
     ["a", "go", "b"],
     ["a", "go", "c"],
-    ["a", "go", "b"],
     ["c", "stop", "c"],
   ];
   const p = define(entries);
   entries[0][2] = "changed";
-  assert.deepEqual(p.states, ["a", "b", "c"]);
-  assert.deepEqual(p.labels, ["go", "stop"]);
+  assert.deepEqual(p.states.values, ["a", "b", "c"]);
+  assert.deepEqual(p.labels.values, ["go", "stop"]);
   assert.deepEqual(p.targets("a", "go"), ["b", "c"]);
   assert.deepEqual(p.targets("b", "go"), []);
   assert.deepEqual(p.targets("missing", "go"), []);
-  assert.throws(() => p.states.push("bad"), TypeError);
-  assert.throws(() => p.labels.pop(), TypeError);
+  assert.throws(() => p.states.values.push("bad"), TypeError);
+  assert.throws(() => p.labels.values.pop(), TypeError);
   assert.throws(() => p.targets("a", "go").pop(), TypeError);
   assert.equal(p.allows("a", "go", "b"), true);
-  assert.deepEqual(define([]).states, []);
-  assert.deepEqual(define([]).labels, []);
-  const numeric = define([
-    [NaN, -0, -0],
-    [NaN, 0, 0],
-  ]);
-  assert.deepEqual(numeric.states, [NaN, 0]);
-  assert.deepEqual(numeric.labels, [0]);
+  assert.deepEqual(define([]).states.values, []);
+  assert.deepEqual(define([]).labels.values, []);
+  const numeric = define([[NaN, -0, -0]]);
+  assert.deepEqual(numeric.states.values, [NaN, 0]);
+  assert.deepEqual(numeric.labels.values, [0]);
   assert.deepEqual(numeric.targets(NaN, 0), [0]);
+});
+
+test("Protocol projections are frozen and canonical for negative zero", () => {
+  const relation = Protocol.define([[-0, "go", 1]]);
+  assert.equal(Object.isFrozen(relation), true);
+  assert.equal(Object.isFrozen(relation.targets(1, "go")), true);
+  assert.equal(Object.is(relation.states.values[0], 0), true);
+});
+
+test("states and labels are vocabularies of the same relation", () => {
+  const relation = Protocol.define([
+    ["draft", "submit", "review"],
+    [Number.NaN, 0, "review"],
+  ]);
+  assert.equal(relation.states.has("review"), true);
+  assert.equal(relation.states.has(Number.NaN), true);
+  assert.equal(relation.states.has("submit"), false);
+  assert.equal(relation.states.has({}), false);
+  assert.equal(relation.labels.has("submit"), true);
+  assert.equal(relation.labels.has(-0), true);
+  assert.equal(relation.labels.has("draft"), false);
+  assert.equal(Object.isFrozen(relation.states), true);
+  assert.equal(Object.isFrozen(relation.labels), true);
 });

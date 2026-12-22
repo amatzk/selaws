@@ -1,24 +1,14 @@
-import {
-  Variant as RootVariant,
-  type Variant as RootVariantValue,
-} from "../src/index.js";
+import { Variant as RootVariant } from "../src/index.js";
+import { Option as OptionFacade } from "../src/option.js";
 import {
   define,
   payload,
   shared,
   unit,
-  type Variant,
   Variant as VariantFacade,
 } from "../src/variant.js";
 
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? (<T>() => T extends B ? 1 : 2) extends <T>() => T extends A ? 1 : 2
-      ? true
-      : false
-    : false;
-type Expect<T extends true> = T;
-type IsNever<T> = [T] extends [never] ? true : false;
+import type { Equal, Assert as Expect, IsNever, Untyped } from "./_type-assert.js";
 
 const messageKey: unique symbol = Symbol("Message");
 const Message = define(messageKey, [
@@ -28,13 +18,9 @@ const Message = define(messageKey, [
   ["explicitUndefined", payload<undefined>()],
 ]);
 
-type Message = Variant.Value<typeof Message>;
-type FocusedMessage = Variant<typeof Message>;
+type Message = VariantFacade.Value<typeof Message>;
 type RootMessage = RootVariant.Value<typeof Message>;
-type RootAliasMessage = RootVariantValue<typeof Message>;
-type _FocusedVariantType = Expect<Equal<FocusedMessage, Message>>;
 type _RootVariantType = Expect<Equal<RootMessage, Message>>;
-type _RootAliasVariantType = Expect<Equal<RootAliasMessage, Message>>;
 
 type FakeFamily = {
   readonly make: {
@@ -42,7 +28,6 @@ type FakeFamily = {
   };
 };
 type _FakeFamilyRejectedByNamespace = Expect<IsNever<VariantFacade.Value<FakeFamily>>>;
-type _FakeFamilyRejectedByAlias = Expect<IsNever<Variant<FakeFamily>>>;
 
 type WriteCase = VariantFacade.Case<Message, "write">;
 type RootWriteCase = RootVariant.Case<Message, "write">;
@@ -56,7 +41,7 @@ type CaseByName<
 > = VariantFacade.Case<Value, Name>;
 type _GenericCaseName = Expect<Equal<CaseByName<Message, "quit">["tag"], "quit">>;
 
-// @ts-expect-error Variant.Case accepts only names in the closed value union
+// @ts-expect-error VariantFacade.Case accepts only names in the closed value union
 type _MissingMessageCase = VariantFacade.Case<Message, "missing">;
 
 const quit = Message.make.quit();
@@ -71,7 +56,7 @@ type _MessageTag = Expect<
   Equal<Message["tag"], "quit" | "write" | "move" | "explicitUndefined">
 >;
 type _QuitTag = Expect<Equal<typeof quit.tag, "quit">>;
-type _WritePayloadPreservesLiteral = Expect<Equal<typeof write.value, "hello">>;
+type _WritePayloadIsDeclared = Expect<Equal<typeof write.value, string>>;
 type _ExplicitUndefinedHasPayload = Expect<
   Equal<typeof explicitUndefined.value, undefined>
 >;
@@ -92,7 +77,7 @@ if (message.tag === "write") {
 
 const impossibleKey: unique symbol = Symbol("Impossible");
 const Impossible = define(impossibleKey, [["impossible", payload<never>()]]);
-type Impossible = Variant.Value<typeof Impossible>;
+type Impossible = VariantFacade.Value<typeof Impossible>;
 // @ts-expect-error an honestly typed never payload has no constructor argument
 Impossible.make.impossible(undefined);
 type _NeverPayloadFamilyIsNotEmpty = Expect<
@@ -123,8 +108,8 @@ const Payment = define(paymentKey, [
   ["open", unit],
   ["closed", unit],
 ]);
-type Door = Variant<typeof Door>;
-type Payment = Variant<typeof Payment>;
+type Door = VariantFacade.Value<typeof Door>;
+type Payment = VariantFacade.Value<typeof Payment>;
 type DoorOpen = VariantFacade.Case<Door, "open">;
 type PaymentOpen = VariantFacade.Case<Payment, "open">;
 declare const door: Door;
@@ -146,8 +131,8 @@ const sharedB = shared("example.variant/Shared@1", [
   ["left", payload<string>()],
   ["right", unit],
 ]);
-type SharedA = Variant<typeof sharedA>;
-type SharedB = Variant<typeof sharedB>;
+type SharedA = VariantFacade.Value<typeof sharedA>;
+type SharedB = VariantFacade.Value<typeof sharedB>;
 declare const sharedValueA: SharedA;
 declare const sharedValueB: SharedB;
 const sharedForward: SharedB = sharedValueA;
@@ -160,7 +145,7 @@ const sharedExtended = shared("example.variant/Shared@1", [
   ["right", unit],
   ["extra", unit],
 ]);
-type SharedExtended = Variant<typeof sharedExtended>;
+type SharedExtended = VariantFacade.Value<typeof sharedExtended>;
 
 // @ts-expect-error a different closed case universe is a different shared contract snapshot
 const extendedFromOld: SharedExtended = sharedValueA;
@@ -175,8 +160,8 @@ const sharedNarrow = shared("example.variant/PayloadVariance@1", [
 const sharedWide = shared("example.variant/PayloadVariance@1", [
   ["value", payload<string>()],
 ]);
-type SharedNarrow = Variant<typeof sharedNarrow>;
-type SharedWide = Variant<typeof sharedWide>;
+type SharedNarrow = VariantFacade.Value<typeof sharedNarrow>;
+type SharedWide = VariantFacade.Value<typeof sharedWide>;
 declare const sharedNarrowValue: SharedNarrow;
 declare const sharedWideValue: SharedWide;
 
@@ -190,8 +175,8 @@ void wideAsNarrow;
 const sharedToken: unique symbol = Symbol("Shared");
 const StrictA = define(sharedToken, [["left", payload<string>()]]);
 const StrictB = define(sharedToken, [["left", payload<string>()]]);
-type StrictA = Variant<typeof StrictA>;
-type StrictB = Variant<typeof StrictB>;
+type StrictA = VariantFacade.Value<typeof StrictA>;
+type StrictB = VariantFacade.Value<typeof StrictB>;
 declare const strictA: StrictA;
 declare const strictB: StrictB;
 const strictForward: StrictB = strictA;
@@ -201,7 +186,7 @@ void strictBackward;
 
 const otherToken: unique symbol = Symbol("Other");
 const OtherStrict = define(otherToken, [["left", payload<string>()]]);
-type OtherStrict = Variant<typeof OtherStrict>;
+type OtherStrict = VariantFacade.Value<typeof OtherStrict>;
 
 // @ts-expect-error declaration-owned family tokens remain distinct
 const otherStrict: OtherStrict = strictA;
@@ -209,29 +194,29 @@ void otherStrict;
 
 const emptyKey: unique symbol = Symbol("Empty");
 const Empty = define(emptyKey, []);
-type Empty = Variant<typeof Empty>;
+type Empty = VariantFacade.Value<typeof Empty>;
 type _EmptyIsNever = Expect<IsNever<Empty>>;
 
-interface AddPayload {
+type AddPayload = {
   readonly left: Expr;
   readonly right: Expr;
-}
+};
 
 const exprKey: unique symbol = Symbol("Expr");
 const Expr = define(exprKey, [
   ["lit", payload<number>()],
   ["add", payload<AddPayload>()],
 ]);
-type Expr = Variant<typeof Expr>;
+type Expr = VariantFacade.Value<typeof Expr>;
 
 const one: Expr = Expr.make.lit(1);
 const two: Expr = Expr.make.add({ left: one, right: one });
 void two;
 
-interface ConsPayload<T> {
+type ConsPayload<T> = {
   readonly head: T;
-  readonly tail: Variant.Value<ReturnType<typeof List<T>>>;
-}
+  readonly tail: VariantFacade.Value<ReturnType<typeof List<T>>>;
+};
 
 const listKey: unique symbol = Symbol("List");
 const List = <T>() =>
@@ -240,7 +225,7 @@ const List = <T>() =>
     ["cons", payload<ConsPayload<T>>()],
   ]);
 
-type List<T> = Variant<ReturnType<typeof List<T>>>;
+type List<T> = VariantFacade.Value<ReturnType<typeof List<T>>>;
 
 const NumberList = List<number>();
 const nil: List<number> = NumberList.make.nil();
@@ -255,7 +240,7 @@ const Remote = <T>() =>
     ["failure", payload<Error>()],
   ]);
 
-type Remote<T> = Variant<ReturnType<typeof Remote<T>>>;
+type Remote<T> = VariantFacade.Value<ReturnType<typeof Remote<T>>>;
 type RemoteSuccess<T> = VariantFacade.Case<Remote<T>, "success">;
 type _GenericCasePayload = Expect<Equal<RemoteSuccess<number>["value"], number>>;
 const RemoteNumber = Remote<number>();
@@ -431,7 +416,7 @@ const rootMessage = RootVariant.define(rootMessageKey, [
   ["value", RootVariant.payload<number>()],
   ["empty", RootVariant.unit],
 ]);
-type RootFacadeMessage = RootVariantValue<typeof rootMessage>;
+type RootFacadeMessage = RootVariant.Value<typeof rootMessage>;
 const rootFacadeValue: RootFacadeMessage = rootMessage.make.value(1);
 void rootFacadeValue;
 
@@ -440,7 +425,7 @@ const facadeMessage = VariantFacade.define(facadeMessageKey, [
   ["value", VariantFacade.payload<number>()],
   ["empty", VariantFacade.unit],
 ]);
-type FacadeMessage = Variant<typeof facadeMessage>;
+type FacadeMessage = VariantFacade.Value<typeof facadeMessage>;
 const facadeValue: FacadeMessage = facadeMessage.make.value(1);
 void facadeValue;
 
@@ -465,11 +450,18 @@ const Projection = VariantFacade.define(projectionKey, [
   ["none", VariantFacade.unit],
   ["some", VariantFacade.payload<number>()],
 ]);
-type _projectedTags = Expect<Equal<(typeof Projection.tags)[number], "none" | "some">>;
+type _projectedTags = Expect<
+  Equal<(typeof Projection.tags.values)[number], "none" | "some">
+>;
 const emptyProjection = VariantFacade.define(projectionKey, []);
-type _emptyTags = Expect<Equal<typeof emptyProjection.tags, readonly []>>;
+type _emptyTags = Expect<Equal<typeof emptyProjection.tags.values, readonly []>>;
+declare const storedTag: string;
+if (Projection.tags.has(storedTag)) {
+  const tag: "none" | "some" = storedTag;
+  void tag;
+}
 // @ts-expect-error tags are readonly
-Projection.tags.push("none");
+Projection.tags.values.push("none");
 
 const Structural = VariantFacade.structural([
   ["empty", VariantFacade.unit],
@@ -539,8 +531,6 @@ declare const alternateExtraHandlers:
   | { a: () => number; extraB: () => string };
 // @ts-expect-error neither handler alternative has exactly the declared keys
 Single.match(Single.make.a(), alternateExtraHandlers);
-declare const exactAlternativeHandlers: { a: () => number } | { a: () => string };
-Single.match(Single.make.a(), exactAlternativeHandlers);
 
 const ObjectNames = VariantFacade.structural([
   ["toString", unit],
@@ -571,3 +561,216 @@ const ordinaryString: string = VariantFacade.structural([
 ]).make.toString();
 void handledObjectName;
 void ordinaryString;
+
+// never collapses cleanly through Variant gate types
+declare const neverVariantInput: never;
+const neverLocalVariant = define(neverVariantInput, [["a", unit]]);
+type _NeverLocalVariant = Expect<
+  IsNever<VariantFacade.Value<typeof neverLocalVariant>>
+>;
+const neverSharedVariant = shared(neverVariantInput, [["a", unit]]);
+type _NeverSharedVariant = Expect<
+  IsNever<VariantFacade.Value<typeof neverSharedVariant>>
+>;
+const neverCasesVariant = define(messageKey, neverVariantInput);
+type _NeverCasesVariant = Expect<
+  IsNever<VariantFacade.Value<typeof neverCasesVariant>>
+>;
+const neverStructuralVariant = VariantFacade.structural(neverVariantInput);
+type _NeverStructuralVariant = Expect<
+  IsNever<VariantFacade.Value<typeof neverStructuralVariant>>
+>;
+const neverSpecEntry: readonly [readonly ["broken", never]] = [
+  ["broken", neverVariantInput],
+];
+// @ts-expect-error never case spec is rejected as an invalid case entry
+define(messageKey, neverSpecEntry);
+const neverNameEntry: readonly [readonly [never, typeof unit]] = [
+  [neverVariantInput, unit],
+];
+// @ts-expect-error never case name is rejected as an invalid case entry
+define(messageKey, neverNameEntry);
+
+type _AnyFamilyRejectedByVariant = Expect<IsNever<VariantFacade.Value<Untyped>>>;
+type _AnyValueRejectedByVariantCase = Expect<
+  IsNever<VariantFacade.Case<Untyped, "quit">>
+>;
+type _AnyNameSelectsEveryCase = Expect<
+  Equal<VariantFacade.Case<Message, Untyped>, Message>
+>;
+
+declare const anyCaseSpec: Untyped;
+// @ts-expect-error any case spec is rejected rather than collapsing into a broken union
+define(messageKey, [["broken", anyCaseSpec]]);
+
+declare const openCases: readonly (readonly ["a", typeof VariantFacade.unit])[];
+// @ts-expect-error an open length does not define one closed family
+VariantFacade.structural(openCases);
+
+// Constructors form exactly the declared case.
+const PayloadShapes = VariantFacade.structural([
+  ["failed", payload<Readonly<{ id: string; reason?: string }>>()],
+  ["list", payload<string[]>()],
+]);
+// @ts-expect-error a misspelled payload key is reported
+PayloadShapes.make.failed({ id: "1", reson: "x" });
+PayloadShapes.make.list([]).value.push("a");
+type _ConstructorCase = Expect<
+  Equal<
+    ReturnType<typeof PayloadShapes.make.list>,
+    VariantFacade.Case<VariantFacade.Value<typeof PayloadShapes>, "list">
+  >
+>;
+
+const decoratedCases = Object.assign([["a", unit]] as const, { meta: 1 });
+// @ts-expect-error extra properties hide the exact case positions
+VariantFacade.structural(decoratedCases);
+
+// A case named like an Object member still needs a listed handler.
+const ObjectNamed = VariantFacade.structural([
+  ["toString", unit],
+  ["ready", unit],
+]);
+// @ts-expect-error the inherited toString is not a handler
+ObjectNamed.match(ObjectNamed.make.ready(), { ready: () => 1 });
+const objectNamed = ObjectNamed.match(ObjectNamed.make.ready(), {
+  toString: () => "named" as const,
+  ready: () => 1 as const,
+});
+type _ObjectNamed = Expect<Equal<typeof objectNamed, "named" | 1>>;
+
+const anyHandler = JSON.parse("0");
+// @ts-expect-error an any handler does not declare its key
+Single.match(Single.make.a(), { a: () => 1, other: anyHandler });
+
+declare const alternativeHandlers: { a: () => number } | { a: () => string };
+// @ts-expect-error a union of handler objects is not one exact handler object
+Single.match(Single.make.a(), alternativeHandlers);
+
+// A generic family is one declaration per type argument.
+const makeLoadable = <T>() =>
+  VariantFacade.structural([
+    ["idle", unit],
+    ["success", payload<T>()],
+  ]);
+type Loadable<T> = VariantFacade.Value<ReturnType<typeof makeLoadable<T>>>;
+export const loadLoadable = async <T>(loadable: Loadable<T>) =>
+  await makeLoadable<T>().match(loadable, {
+    idle: async () => null,
+    success: async (value) => value,
+  });
+const loaded = loadLoadable(makeLoadable<number>().make.success(1));
+type _Loaded = Expect<Equal<Awaited<typeof loaded>, number | null>>;
+export const narrowLoadable = <T>(loadable: Loadable<T>): Exclude<T, null> | 0 =>
+  makeLoadable<T>().match(loadable, {
+    idle: () => 0 as const,
+    success: (value) => value as Exclude<T, null>,
+  });
+
+// An untyped handler makes the result unknown unless the caller states a type.
+const Pair = VariantFacade.structural([
+  ["a", payload<number>()],
+  ["b", unit],
+]);
+declare const pair: VariantFacade.Value<typeof Pair>;
+const partlyUntyped = Pair.match(pair, { a: anyHandler, b: () => "x" });
+type _PartlyUntyped = Expect<Equal<typeof partlyUntyped, unknown>>;
+const fullyUntyped = Pair.match(pair, anyHandler);
+type _FullyUntyped = Expect<Equal<typeof fullyUntyped, unknown>>;
+export const expectedFromUntyped: string = Pair.match(pair, {
+  a: anyHandler,
+  b: () => "x",
+});
+
+// A detached match stays tied to its declaration: a unit case accepts the values of a
+// payload case, and would run that case's handler without its payload.
+const UnitCase = VariantFacade.structural([["a", unit]]);
+const TextCase = VariantFacade.structural([["a", payload<string>()]]);
+const WideCase = VariantFacade.structural([["a", payload<string | number>()]]);
+const narrowerMatch: typeof TextCase.match = WideCase.match;
+void narrowerMatch;
+// @ts-expect-error a unit case cannot stand for a payload case
+const detachedMatch: typeof TextCase.match = UnitCase.match;
+void detachedMatch;
+declare const eitherCase: boolean;
+const eitherMatch = eitherCase ? UnitCase.match : TextCase.match;
+// @ts-expect-error the handler of a payload case needs its payload
+eitherMatch(TextCase.make.a("s"), { a: (value: string) => value.length });
+
+// A case stays usable while its name is a type parameter.
+export const selectCase = <Name extends Message["tag"]>(
+  message: Extract<Message, { readonly tag: Name }>,
+): VariantFacade.Case<Message, Name> => message;
+export const filterCases = <Name extends Message["tag"]>(
+  messages: readonly Message[],
+  name: Name,
+) =>
+  messages.filter(
+    (message): message is VariantFacade.Case<Message, Name> => message.tag === name,
+  );
+
+// A generic function passed by name in generic code is resolved at the call.
+const loadable = <T>() =>
+  VariantFacade.structural([
+    ["loaded", VariantFacade.payload<T>()],
+    ["idle", VariantFacade.unit],
+  ]);
+declare const box: <X>(value: X) => { readonly boxed: X };
+const readLoadable = <T extends string>(
+  value: VariantFacade.Value<ReturnType<typeof loadable<T>>>,
+) => loadable<T>().match(value, { loaded: box, idle: () => null });
+const loadedText = readLoadable<"a">(loadable<"a">().make.loaded("a"));
+type _LoadedText = Expect<Equal<typeof loadedText, { readonly boxed: "a" } | null>>;
+
+// A handler may return a generic call that only its return type decides.
+type Entry = { readonly name: string };
+declare const findEntry: <E extends Entry = Entry>(id: string) => E | null;
+declare const entryOf: (id: string) => OptionFacade<Entry>;
+declare const fallbackEntry: Entry;
+const Lookup = VariantFacade.structural([
+  ["byName", payload<string>()],
+  ["first", unit],
+]);
+declare const lookup: VariantFacade.Value<typeof Lookup>;
+const foundEntry = Lookup.match(lookup, {
+  byName: (id) => findEntry(id),
+  first: () => findEntry("first"),
+});
+type _FoundEntry = Expect<Equal<typeof foundEntry, Entry | null>>;
+const nestedEntry = Lookup.match(lookup, {
+  byName: (id) =>
+    OptionFacade.unwrapOr(
+      OptionFacade.andThen(OptionFacade.some(id), entryOf),
+      fallbackEntry,
+    ),
+  first: () => null,
+});
+type _NestedEntry = Expect<Equal<typeof nestedEntry, Entry | null>>;
+// @ts-expect-error -- the lookup may find an entry
+export const neverEntry: null = Lookup.match(lookup, {
+  byName: () => findEntry("name"),
+  first: () => null,
+});
+
+// The expected type reaches such a call, and a handler of type any still decides nothing.
+type NamedEntry = Entry & { readonly alias: string };
+declare const parseEntry: <T extends object>(source: string) => T;
+declare const untyped: ReturnType<typeof JSON.parse>;
+export const parsedEntry: NamedEntry | null = Lookup.match(lookup, {
+  byName: (id) => findEntry(id),
+  first: () => parseEntry("first"),
+});
+const untypedEntry = Lookup.match(lookup, { byName: untyped, first: () => 1 });
+type _UntypedEntry = Expect<Equal<typeof untypedEntry, unknown>>;
+const describedEntry = Lookup.match(lookup, {
+  byName: (id) => ({
+    id,
+    toString() {
+      return this.id;
+    },
+  }),
+  first: () => null,
+});
+type _DescribedEntry = Expect<
+  Equal<typeof describedEntry, { id: string; toString(): string } | null>
+>;

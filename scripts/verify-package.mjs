@@ -113,10 +113,10 @@ try {
     (match) => match[1],
   );
   const exampleImports = [
-    ["user-id.ts", 'import { identity } from "selaws/identity";'],
-    ["readme-evidence.ts", 'import { evidence } from "selaws/evidence";'],
+    ["user-id.ts", 'import { Identity } from "selaws/identity";'],
+    ["readme-evidence.ts", 'import { Evidence } from "selaws/evidence";'],
     ["readme-vocabulary.ts", 'import { Vocabulary } from "selaws/vocabulary";'],
-    ["readme-protocol.ts", 'import { Protocol, type Next } from "selaws/protocol";'],
+    ["readme-protocol.ts", 'import { Protocol } from "selaws/protocol";'],
     ["readme-variant.ts", 'import { Variant } from "selaws/variant";'],
     ["readme-result.ts", 'import { Result } from "selaws/result";'],
   ];
@@ -136,8 +136,8 @@ try {
   // A rejected declaration must name its violated contract in the compiler
   // output, and an any argument must stay rejected, on every supported compiler.
   const diagnosticPrelude = [
-    'import { defineFact, evidence } from "selaws/evidence";',
-    'import { defineIdentity, identity } from "selaws/identity";',
+    'import { Evidence } from "selaws/evidence";',
+    'import { Identity } from "selaws/identity";',
     'import { Option } from "selaws/option";',
     'import { Protocol } from "selaws/protocol";',
     'import { Result } from "selaws/result";',
@@ -146,30 +146,32 @@ try {
     'import { Vocabulary } from "selaws/vocabulary";',
     "declare const anyValue: any;",
     "declare const broadSymbol: symbol;",
+    'const user = Identity.shared.string("example/User@1")("user");',
+    'const Order = Identity.shared.string("example/Order@1");',
+    'const CheckedOrder = Identity.shared.string("example/Order@1", (text) => text !== "");',
     'const familyKey: unique symbol = Symbol("Family");',
     'const Family = Variant.define(familyKey, [["a", Variant.unit], ["b", Variant.payload<number>()]]);',
     "declare const member: Variant.Value<typeof Family>;",
     'const valid = Validation.valid("x");',
-    "const mutableOptions = [Option.some(1)];",
     'const mutableTriples: ["a", "go", "b"][] = [["a", "go", "b"]];',
     'const broadMembers: string[] = ["a"];',
   ];
   const rejectsAny = "parameter of type 'never'";
   const diagnosticCases = [
     [
-      'identity.string("UserId")',
+      'Identity.string("UserId")',
       "Local identity requires a single unique symbol token",
     ],
     [
-      "identity.shared.string(broadSymbol)",
+      "Identity.shared.string(broadSymbol)",
       "Shared identity requires a single literal string contract",
     ],
     [
-      'evidence.string("NonEmpty", () => true)',
+      'Evidence.string("NonEmpty", () => true)',
       "Local evidence requires a single unique symbol token",
     ],
     [
-      "evidence.shared.string(broadSymbol, () => true)",
+      "Evidence.shared.string(broadSymbol, () => true)",
       "Shared evidence requires a single literal string contract",
     ],
     [
@@ -190,7 +192,12 @@ try {
     ],
     [
       "Family.match(member, { a: () => 1, b: () => 2, c: () => 3 })",
-      "Variant.match() handlers must have exactly the declared case keys",
+      "Variant.match() does not accept a handler for an undeclared case",
+    ],
+    ["Family.match(member, { a: () => 1, c: () => 3 })", "Property 'b' is missing"],
+    [
+      'Variant.structural([["toString", Variant.unit]]).match({ tag: "toString" }, {})',
+      "Variant.match() requires an explicit handler for every declared case",
     ],
     ['Vocabulary.define(["a", "a"])', "Vocabulary.define() members must be unique"],
     [
@@ -209,27 +216,26 @@ try {
       'Validation.struct([["a", valid], ["a", valid]])',
       "Validation.struct() keys must be unique",
     ],
-    ["Option.all(mutableOptions)", "all() requires a readonly array or tuple"],
     [
       "Result.attempt(async () => 1, (cause) => cause)",
       "Result.attempt() expects a synchronous thunk",
     ],
-    ["identity.string(anyValue)", rejectsAny],
-    ["identity.shared.string(anyValue)", rejectsAny],
-    ["defineIdentity<string>()(anyValue, (mint) => mint)", rejectsAny],
-    ["evidence.string(anyValue, () => true)", rejectsAny],
-    ["evidence.shared.string(anyValue, () => true)", rejectsAny],
-    ["defineFact<string>()(anyValue, (establish) => establish)", rejectsAny],
+    [
+      "CheckedOrder(user)",
+      "The input must not already have another identity, and a type parameter might",
+    ],
+    ["Order(user)", "is not assignable to parameter of type"],
+    ["Identity.string(anyValue)", rejectsAny],
+    ["Identity.shared.string(anyValue)", rejectsAny],
+    ["Evidence.string(anyValue, () => true)", rejectsAny],
+    ["Evidence.shared.string(anyValue, () => true)", rejectsAny],
+    ["Evidence.string(anyValue, true)", rejectsAny],
     ['Variant.define(anyValue, [["a", Variant.unit]])', rejectsAny],
     ['Variant.shared(anyValue, [["a", Variant.unit]])', rejectsAny],
     ["Variant.structural(anyValue)", rejectsAny],
-    ["Family.match(member, anyValue)", rejectsAny],
     ["Vocabulary.define(anyValue)", rejectsAny],
     ["Protocol.define(anyValue)", rejectsAny],
     ["Validation.struct(anyValue)", rejectsAny],
-    ["Option.all(anyValue)", rejectsAny],
-    ["Validation.all(anyValue)", rejectsAny],
-    ["Result.all(anyValue)", rejectsAny],
   ];
   writeFileSync(
     join(consumer, "diagnostics.ts"),
@@ -256,20 +262,127 @@ try {
         rootDir: ".",
         outDir: "emitted",
       },
-      include: ["domain.ts"],
+      include: ["domain.ts", "wrappers.ts", "borrower.ts"],
     }),
   );
   writeFileSync(
     join(consumer, "tsconfig.downstream.json"),
     JSON.stringify({
       extends: "./tsconfig.json",
-      include: ["downstream.ts"],
+      include: ["downstream.ts", "wrapped.ts"],
     }),
+  );
+  // A wrapper generic in an argument emits the operation's return type unresolved, so
+  // every name that type mentions must be bound or public.
+  writeFileSync(
+    join(consumer, "wrappers.ts"),
+    `import { Evidence, Identity, Option, Protocol, Result, Validation, Variant, Vocabulary } from "selaws";
+
+export const token: unique symbol = Symbol("Wrapped");
+type AnyOption = Option<unknown>;
+type AnyResult = Result<unknown, unknown>;
+type AnyValidation = Validation<unknown, unknown>;
+type Step<Output> = (input: unknown) => Output;
+type Thunk<Output> = () => Output;
+
+export const optionMatch = <C extends AnyOption, F extends Step<unknown>>(c: C, f: F) => Option.match(c, { some: f, none: () => 1 });
+export const optionMap = <C extends AnyOption, F extends Step<unknown>>(c: C, f: F) => Option.map(c, f);
+export const optionAndThen = <C extends AnyOption, F extends Step<AnyOption>>(c: C, f: F) => Option.andThen(c, f);
+export const optionAndThenTwice = <T extends string>(c: Option<T>, first: <X>(value: X) => Option<X>, second: <X>(value: X) => Option<readonly [X]>) => Option.andThen(Option.andThen(c, first), second);
+export const optionOrElse = <C extends AnyOption, F extends Thunk<AnyOption>>(c: C, f: F) => Option.orElse(c, f);
+export const optionFlatten = <C extends Option<AnyOption>>(c: C) => Option.flatten(c);
+export const optionFilter = <T, U extends T>(c: Option<T>, f: (value: T) => value is U) => Option.filter(c, f);
+export const optionFilterAny = <C extends AnyOption>(c: C) => Option.filter(c, (value) => value !== 1);
+export const optionUnwrapOr = <C extends AnyOption, U>(c: C, u: U) => Option.unwrapOr(c, u);
+export const optionUnwrapOrElse = <C extends AnyOption, F extends Thunk<unknown>>(c: C, f: F) => Option.unwrapOrElse(c, f);
+export const optionAll = <const O extends readonly AnyOption[]>(o: O) => Option.all(o);
+export const optionFromUndefined = <T>(value: T) => Option.fromUndefined(value);
+export const optionFromNullable = <T>(value: T) => Option.fromNullable(value);
+
+export const resultMatch = <C extends AnyResult, F extends Step<unknown>>(c: C, f: F) => Result.match(c, { ok: f, err: f });
+export const resultMap = <C extends AnyResult, F extends Step<unknown>>(c: C, f: F) => Result.map(c, f);
+export const resultMapError = <C extends AnyResult, F extends Step<unknown>>(c: C, f: F) => Result.mapError(c, f);
+export const resultAndThen = <C extends AnyResult, F extends Step<AnyResult>>(c: C, f: F) => Result.andThen(c, f);
+export const resultOrElse = <C extends AnyResult, F extends Step<AnyResult>>(c: C, f: F) => Result.orElse(c, f);
+export const resultFlatten = <C extends Result<AnyResult, unknown>>(c: C) => Result.flatten(c);
+export const resultUnwrapOr = <C extends AnyResult, U>(c: C, u: U) => Result.unwrapOr(c, u);
+export const resultUnwrapOrElse = <C extends AnyResult, F extends Step<unknown>>(c: C, f: F) => Result.unwrapOrElse(c, f);
+export const resultAll = <const R extends readonly AnyResult[]>(r: R) => Result.all(r);
+export const resultFromOption = <C extends AnyOption, F extends Thunk<unknown>>(c: C, f: F) => Result.fromOption(c, f);
+export const resultFromValidation = <C extends AnyValidation>(c: C) => Result.fromValidation(c);
+export const resultAttempt = <T extends string, F extends Step<unknown>>(read: () => T, f: F) => Result.attempt(read, f);
+export const resultAttemptAsync = <R extends Thunk<Promise<unknown>>, F extends Step<unknown>>(read: R, f: F) => Result.attemptAsync(read, f);
+
+export const validationInvalid = <const I extends readonly [unknown, ...unknown[]]>(...issues: I) => Validation.invalid(...issues);
+export const validationMatch = <C extends AnyValidation, F extends Step<unknown>>(c: C, f: F) => Validation.match(c, { valid: f, invalid: f });
+export const validationMap = <C extends AnyValidation, F extends Step<unknown>>(c: C, f: F) => Validation.map(c, f);
+export const validationMapIssue = <C extends AnyValidation, F extends Step<unknown>>(c: C, f: F) => Validation.mapIssue(c, f);
+export const validationUnwrapOr = <C extends AnyValidation, U>(c: C, u: U) => Validation.unwrapOr(c, u);
+export const validationUnwrapOrElse = <C extends AnyValidation, F extends Step<unknown>>(c: C, f: F) => Validation.unwrapOrElse(c, f);
+export const validationAll = <const V extends readonly AnyValidation[]>(v: V) => Validation.all(v);
+export const validationStruct = <C extends AnyValidation>(c: C) => Validation.struct([["a", c]]);
+export const validationFromResult = <C extends AnyResult>(c: C) => Validation.fromResult(c);
+export const validationFromOption = <C extends AnyOption, F extends Thunk<unknown>>(c: C, f: F) => Validation.fromOption(c, f);
+
+const Formed = Identity.string(token, (value) => value !== "");
+const Proven = Evidence.string(token, (value) => value !== "");
+export const identityDeclare = <P extends (value: string) => boolean>(p: P) => Identity.string(token, p);
+export const identityShare = <P extends (value: string) => boolean>(p: P) => Identity.shared.string("example/Wrapped@1", p);
+export const identityForm = <V extends string | number>(value: V) => (Formed satisfies Identity.Checked<string, typeof token>)(value as string | number);
+export const evidenceDeclare = <P extends (value: string) => boolean>(p: P) => Evidence.string(token, p);
+export const evidenceEstablish = <V>(value: V) => Proven(value);
+
+const Status = Vocabulary.define(["open", "closed"]);
+export const vocabularyHas = <V>(value: V) => (Status.has(value) ? value : undefined);
+const Door = Protocol.define([["open", "shut", "closed"], ["closed", "lift", "open"]]);
+export const protocolTargets = <From extends "open" | "closed", Via extends "shut" | "lift">(from: From, via: Via) => Door.targets(from, via);
+export const variantDefine = <T>() => Variant.define(token, [["a", Variant.payload<T>()], ["b", Variant.unit]]);
+export const variantStructural = <T>() => Variant.structural([["a", Variant.payload<T>()], ["b", Variant.unit]]);
+const Family = Variant.define(token, [["a", Variant.payload<string>()], ["b", Variant.unit]]);
+export const variantMatch = <F extends (value: string) => unknown>(value: Variant.Value<typeof Family>, f: F) => Family.match(value, { a: f, b: () => 1 });
+`,
+  );
+  writeFileSync(
+    join(consumer, "wrapped.ts"),
+    `import * as W from "./emitted/wrappers.js";
+import { type Evidence, type Identity, Option, Result, Validation } from "selaws";
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+const same = <A, B>(_equal: Equal<A, B>) => {};
+declare const option: Option<string>;
+declare const result: Result<number, "e">;
+declare const validation: Validation<number, "i">;
+const isOpen = (value: unknown): value is "open" => value === "open";
+
+const flatOption = W.optionFlatten(Option.some(option));
+same<typeof flatOption, Option<string>>(true);
+const flatResult = W.resultFlatten(Result.ok(result));
+same<typeof flatResult, Result<number, "e">>(true);
+const filtered = W.optionFilter(option, isOpen);
+same<typeof filtered, Option<"open">>(true);
+const every = W.optionAll([option, option]);
+same<typeof every, Option<readonly [string, string]>>(true);
+const outcomes = W.resultAll([result]);
+same<typeof outcomes, Result<readonly [number], "e">>(true);
+const converted = W.resultFromValidation(validation);
+same<typeof converted, Result<number, readonly ["i", ..."i"[]]>>(true);
+const fields = W.validationStruct(validation);
+same<typeof fields, Validation<Readonly<{ a: number }>, "i">>(true);
+const Open = W.identityDeclare(isOpen);
+same<typeof Open, Identity.Checked<"open", typeof W.token>>(true);
+const SharedOpen = W.identityShare(isOpen);
+same<typeof SharedOpen, Identity.Checked<"open", "example/Wrapped@1">>(true);
+const ProvenOpen = W.evidenceDeclare(isOpen);
+same<typeof ProvenOpen, Evidence.Checked<"open", typeof W.token>>(true);
+const targets = W.protocolTargets("open", "shut");
+same<typeof targets, readonly ["closed"]>(true);
+`,
   );
   writeFileSync(
     join(consumer, "domain.ts"),
-    `import { identity } from "selaws/identity";
-import { evidence } from "selaws/evidence";
+    `import { Identity } from "selaws/identity";
+import { Evidence } from "selaws/evidence";
 import { Variant } from "selaws/variant";
 import { Vocabulary } from "selaws/vocabulary";
 import { Protocol } from "selaws/protocol";
@@ -280,16 +393,19 @@ import { Validation } from "selaws/validation";
 const userKey: unique symbol = Symbol("User");
 const orderKey: unique symbol = Symbol("Order");
 const factKey: unique symbol = Symbol("NonEmpty");
+const trimmedKey: unique symbol = Symbol("Trimmed");
 const familyKey: unique symbol = Symbol("UserEvent");
-export const User = identity.string(userKey, (s) => s.length > 0);
-export type User = identity.Value<typeof User>;
-export const Order = identity.string(orderKey);
-export type Order = identity.Value<typeof Order>;
-export const Shared = identity.shared.string("example/User@1");
-export const SharedChecked = identity.shared.number("example/Number@1", (n) => n > 0);
-export const NonEmpty = evidence.string(factKey, (s) => s.length > 0);
-export const SharedFact = evidence.shared.string("example/NonEmpty@1", (s) => s.length > 0);
-export type NonEmptyUser = evidence.Proven<typeof NonEmpty, User>;
+const establishFact = Evidence.string(factKey, true);
+export const factFormation = (value: string) => establishFact("u" + value);
+export const User = Identity.string(userKey, (s) => s.length > 0);
+export type User = Identity.Value<typeof User>;
+export const Order = Identity.string(orderKey);
+export type Order = Identity.Value<typeof Order>;
+export const Shared = Identity.shared.string("example/User@1");
+export const SharedChecked = Identity.shared.number("example/Number@1", (n) => n > 0);
+export const NonEmpty = Evidence.string(factKey, (s) => s.length > 0);
+export const SharedFact = Evidence.shared.string("example/NonEmpty@1", (s) => s.length > 0);
+export type NonEmptyUser = User & Evidence.Value<typeof NonEmpty>;
 export const Events = Variant.define(familyKey, [
   ["empty", Variant.unit],
   ["loaded", Variant.payload<User>()],
@@ -302,10 +418,23 @@ export const Structural = Variant.structural([
 export type StructuralValue = Variant.Value<typeof Structural>;
 export const structuralLoaded = (value: User) => Structural.make.loaded(value);
 export const ProtocolValue = Protocol.define([["idle", "load", "ready"]]);
+export const afterLoad = ProtocolValue.targets("idle", "load");
+export const targetsFrom = <From extends "idle" | "ready">(from: From) =>
+  ProtocolValue.targets(from, "load");
+export const isState = ProtocolValue.states.has;
+export const isEventTag = Events.tags.has;
 export const Status = Vocabulary.define(["open", "closed"]);
 export type Status = (typeof Status.values)[number];
 
 export const checked = (value: User) => NonEmpty(value);
+export const checkedGeneric = <Value extends User>(value: Value) => NonEmpty(value);
+export const sharedFormed = (value: string) => SharedFact(Shared(value));
+export const Trimmed = Evidence.string(trimmedKey, (s) => s === s.trim());
+export const keepProven = (value: string & Evidence.Value<typeof NonEmpty>) => value;
+export const proveTwice = <Value extends string>(value: Value) => {
+  const proven = NonEmpty(value);
+  return proven === undefined ? undefined : Trimmed(proven);
+};
 export const empty = Events.make.empty();
 export const loaded = (value: User) => Events.make.loaded(value);
 export const result = (value: User) => Result.ok(Events.make.loaded(value));
@@ -315,14 +444,87 @@ export const parse = (raw: unknown) => {
   const value = User(raw);
   return value === undefined ? Result.err("invalid" as const) : Result.ok(value);
 };
+
+// Generic callbacks and narrowed nominal values stay nameable in emitted declarations.
+declare const count: Option<number>;
+declare const outcome: Result<number, "e">;
+declare const checkedCount: Validation<number, "e">;
+type Step<Input, Output> = (input: Input) => Output;
+export const mapOption = <F extends Step<number, number>>(f: F) => Option.map(count, f);
+export const matchOption = <F extends Step<number, number>>(f: F) =>
+  Option.match(count, { some: f, none: () => 0 });
+export const stepOption = <F extends Step<number, Option<number>>>(f: F) =>
+  Option.andThen(count, f);
+export const mapResult = <F extends Step<number, number>>(f: F) => Result.map(outcome, f);
+export const stepResult = <F extends Step<number, Result<number, "q">>>(f: F) =>
+  Result.andThen(outcome, f);
+export const mapValidation = <F extends Step<number, number>>(f: F) =>
+  Validation.map(checkedCount, f);
+export const convertOption = <F extends () => string>(f: F) =>
+  Validation.fromOption(count, f);
+export const read = <F extends () => number>(f: F) => Result.attempt(f, () => "e");
+export const readAsync = <F extends () => Promise<number>>(f: F) =>
+  Result.attemptAsync(f, () => "e");
+export const matchCase = <F extends Step<User, string>>(f: F, event: Event) =>
+  Events.match(event, { empty: () => "", loaded: f });
+export const onlyLoaded = (event: Event) => (event.tag === "loaded" ? event : undefined);
+export const findLoaded = (events: Event[]) =>
+  events.find((event) => event.tag === "loaded");
+export const keepLoaded = (event: Option<Event>) =>
+  Option.filter(event, (value) => value.tag === "loaded");
+export const copied = (event: Event) =>
+  Events.match(event, {
+    empty: () => Events.make.empty(),
+    loaded: (user) => Events.make.loaded(user),
+  });
+`,
+  );
+  // The tokens are private to domain.ts, so these emit only by the name of the alias.
+  writeFileSync(
+    join(consumer, "borrower.ts"),
+    `import { Option } from "selaws/option";
+import { Result } from "selaws/result";
+import { Validation } from "selaws/validation";
+import type { Variant } from "selaws/variant";
+import { type Event, type NonEmptyUser, User } from "./domain.js";
+
+type LoadedEvent = Variant.Case<Event, "loaded">;
+export const sameUser = (user: User) => user;
+export const users = (user: User) => [user];
+export const userRecord = (user: User) => ({ user });
+export const Repository = class {
+  find(user: User) {
+    return user;
+  }
+};
+export const someUser = (user: User) => Option.some(user);
+export const defaulted = (user: Option<User>, other: User) => Option.unwrapOr(user, other);
+export const kept = (user: Option<User>) => Option.filter(user, () => true);
+export const retried = (user: Option<User>) => Option.orElse(user, () => user);
+export const counted = (user: Result<User, User>) => Result.map(user, () => 1);
+export const recovered = (user: Result<User, User>) => Result.mapError(user, () => 1);
+export const required = (user: Option<User>) => Result.fromOption(user, () => "absent");
+export const converted = (user: Validation<User, User>) => Result.fromValidation(user);
+export const checkedUser = (user: Result<User, User>) => Validation.fromResult(user);
+export const issues = (user: Validation<User, User>) => Validation.map(user, () => 1);
+export const refused = (user: User) => Validation.invalid(user);
+export const mapToUser = (user: User) => Option.map(Option.some(1), () => user);
+export const validUser = (user: User) => Validation.valid(user);
+export const sameEvent = (event: Event) => event;
+export const okEvent = (event: Event) => Result.ok(event);
+export const sameLoaded = (event: LoadedEvent) => event;
+export const sameFacts = (user: NonEmptyUser) => user;
+export const parseUser = (raw: unknown): User | undefined => User(raw);
 `,
   );
   writeFileSync(
     join(consumer, "downstream.ts"),
-    `import {
-  User, Order, Events, ProtocolValue, checked, empty, loaded, result, optional,
+    `import { okEvent, parseUser, sameLoaded, sameUser, someUser } from "./emitted/borrower.js";
+import {
+  User, Order, Events, ProtocolValue, targetsFrom, keepProven, proveTwice, NonEmpty, Trimmed, checked, empty, loaded, result, optional,
   validated, parse, Structural, structuralLoaded, type StructuralValue, type Event, type NonEmptyUser, Status,
 } from "./emitted/domain.js";
+import type { Evidence } from "selaws/evidence";
 import { Variant } from "selaws/variant";
 import { Result as importedResult, type Result } from "selaws/result";
 import { Option as importedOption } from "selaws/option";
@@ -361,6 +563,15 @@ if (user !== undefined) {
   void value;
 }
 void wrongFamily;
+const borrowed = parseUser("u");
+if (borrowed !== undefined) {
+  const same: User = sameUser(borrowed);
+  const wrapped: importedOption<User> = someUser(borrowed);
+  const event: Result<Event, never> = okEvent(sameLoaded(loaded(borrowed)));
+  // @ts-expect-error the borrowed name keeps the identity
+  const order: Order = sameUser(borrowed);
+  void [same, wrapped, event, order];
+}
 declare const status: "open" | "closed" | "other";
 if (!Status.has(status)) {
   const remaining: "other" = status;
@@ -391,12 +602,45 @@ importedVocabulary.define([runtimeKey]);
 importedValidation.struct([[runtimeKey, importedValidation.valid(1)]]);
 // @ts-expect-error two unique symbol types can be one runtime symbol
 importedProtocol.define([[registeredOne, "go", "x"], [registeredTwo, "go", "y"]]);
-// @ts-expect-error output arrays contain positions, not extra properties
-importedOption.all(Object.assign([importedOption.some(1)] as const, {meta: 1}));
-// @ts-expect-error output arrays contain positions, not extra properties
-importedResult.all(Object.assign([importedResult.ok(1)] as const, {meta: 1}));
-// @ts-expect-error output arrays contain positions, not extra properties
-importedValidation.all(Object.assign([importedValidation.valid(1)] as const, {meta: 1}));
+const decorated = importedOption.all(
+  Object.assign([importedOption.some(1)] as const, { meta: "x" }),
+);
+// @ts-expect-error extra array properties must not turn the elements into any
+const decoratedElements: importedOption<readonly string[]> = decorated;
+void decoratedElements;
+// Result/Option inference in an installed consumer
+const flatRes: Result<number, "a" | "b"> = importedResult.flatten(
+  importedResult.ok(importedResult.err("a" as const)) as Result<Result<number, "a">, "b">,
+);
+const flatPureErr: Result<never, "outer"> = importedResult.flatten(
+  importedResult.err("outer" as const),
+);
+const flatOpt = importedOption.flatten(importedOption.some(importedOption.some(1 as const)));
+const flatPureNone = importedOption.flatten(importedOption.none());
+const capturedLiteral: Promise<Result<number, "offline">> = importedResult.attemptAsync(
+  async () => 1,
+  () => "offline",
+);
+const andThenReturningAny = importedOption.andThen(
+  importedOption.some("1"),
+  (text) => JSON.parse(text),
+);
+// @ts-expect-error a callback returning any must not claim an impossible payload
+const impossiblePayload: importedOption<never> = andThenReturningAny;
+void capturedLiteral;
+void impossiblePayload;
+void flatRes;
+void flatPureErr;
+void flatOpt;
+void flatPureNone;
+// Non-match callbacks enforce this: void
+declare const receiverMapper: (this: { readonly owner: true }, value: number) => number;
+// @ts-expect-error non-match callbacks reject required receiver binding
+importedResult.map(importedResult.ok(1), receiverMapper);
+// @ts-expect-error non-match callbacks reject required receiver binding
+importedOption.map(importedOption.some(1), receiverMapper);
+// @ts-expect-error non-match callbacks reject required receiver binding
+importedValidation.map(importedValidation.valid(1), receiverMapper);
 const oneCase = Variant.structural([["a", Variant.unit]]);
 declare const extraAlternatives: { a: () => number; x: () => number } | { a: () => number; y: () => number };
 // @ts-expect-error every handler alternative must have exactly the declared keys
@@ -419,6 +663,22 @@ const forged: Event = { tag: "empty" };
 // @ts-expect-error a valid case has its declared payload
 Events.make.loaded(Order("o"));
 const next: readonly "ready"[] = ProtocolValue.targets("idle", "load");
+// An emitted generic query keeps its cardinality law when instantiated downstream.
+const [onlyNext] = targetsFrom("idle");
+const definiteNext: "ready" = onlyNext;
+declare const eitherState: "idle" | "ready";
+// @ts-expect-error a query over several states may have no target
+const claimedNext: readonly ["ready"] = targetsFrom(eitherState);
+void definiteNext;
+void claimedNext;
+const provenTwice = proveTwice("a");
+if (provenTwice !== undefined) {
+  const both: "a" & Evidence.Value<typeof NonEmpty> & Evidence.Value<typeof Trimmed> =
+    provenTwice;
+  keepProven(both);
+}
+// @ts-expect-error the emitted parameter still requires the fact
+keepProven("raw");
 const parsed = parse("u");
 if (parsed.ok) {
   const preserved: User = parsed.value;
@@ -457,14 +717,14 @@ void next;
 
   writeFileSync(
     join(consumer, "scale-variant.ts"),
-    `import { Variant, type Variant as VariantValue } from "selaws/variant";
+    `import { Variant } from "selaws/variant";
 
 const scaleVariantKey: unique symbol = Symbol("ScaleVariant");
 const ScaleVariant = Variant.define(scaleVariantKey, [
 ${variantScaleEntries}
 ]);
 
-type ScaleVariantValue = VariantValue<typeof ScaleVariant>;
+type ScaleVariantValue = Variant.Value<typeof ScaleVariant>;
 type ScaleVariantLast = Variant.Case<ScaleVariantValue, "case1999">;
 
 const scaleVariantFirst: ScaleVariantValue = ScaleVariant.make.case0();
@@ -529,8 +789,6 @@ void scaleVocabularyLast;
     join(consumer, "scale-validation.ts"),
     `import {
   Validation,
-  type ValidationIssue,
-  type ValidationValue,
 } from "selaws/validation";
 
 const ScaleValidation = Validation.struct([
@@ -544,8 +802,8 @@ type Equal<A, B> =
       : false
     : false;
 type Expect<T extends true> = T;
-type ScaleValidationSuccess = ValidationValue<typeof ScaleValidation>;
-type ScaleValidationIssue = ValidationIssue<typeof ScaleValidation>;
+type ScaleValidationSuccess = Validation.Value<typeof ScaleValidation>;
+type ScaleValidationIssue = Validation.Issue<typeof ScaleValidation>;
 type ScaleValidationExpected = Readonly<{
 ${validationExpectedFields}
 }>;
@@ -580,11 +838,11 @@ void scaleField1999;
     (_, probeIndex) => {
       const transitionIndex = probeIndex;
       return [
-        `type ScaleNext${probeIndex} = ProtocolNext<`,
-        "  typeof scaleTransitions,",
+        `type ScaleNext${probeIndex} = Protocol.Targets<`,
+        "  typeof ScaleProtocol,",
         `  "state${transitionIndex}",`,
         `  "label${transitionIndex}"`,
-        ">;",
+        ">[number];",
         `const scaleNext${probeIndex}: ScaleNext${probeIndex} = "state${transitionIndex + 1}";`,
         `void scaleNext${probeIndex};`,
       ].join("\n");
@@ -593,7 +851,7 @@ void scaleField1999;
 
   writeFileSync(
     join(consumer, "scale-protocol.ts"),
-    `import { Protocol, type Next as ProtocolNext } from "selaws/protocol";
+    `import { Protocol } from "selaws/protocol";
 
 const scaleTransitions = [
 ${protocolScaleTransitions}
@@ -614,8 +872,8 @@ void scaleProtocolAllowed;
   writeFileSync(
     join(consumer, "index.ts"),
     `import {
-  evidence as rootEvidence,
-  identity as rootIdentity,
+  Evidence as rootEvidence,
+  Identity as rootIdentity,
   Option as RootOption,
   Protocol as RootProtocol,
   Result as RootResult,
@@ -625,17 +883,12 @@ void scaleProtocolAllowed;
   type Protocol as RootProtocolValue,
   type Result as RootResultValue,
   type Validation as RootValidationValue,
-  type Variant as RootVariantValue,
 } from "selaws";
 import {
-  defineFact,
-  evidence,
-  type Evidence,
+  Evidence,
 } from "selaws/evidence";
 import {
-  defineIdentity,
-  identity,
-  type Identity,
+  Identity,
 } from "selaws/identity";
 import {
   none,
@@ -645,18 +898,14 @@ import {
 } from "selaws/option";
 import {
   define as defineProtocol,
-  type Labels as ProtocolLabels,
-  type Next as ProtocolNext,
   Protocol,
   type Protocol as ProtocolValue,
-  type States as ProtocolStates,
 } from "selaws/protocol";
 import {
   define as defineVariant,
   payload as variantPayload,
   unit as variantUnit,
   Variant,
-  type Variant as VariantValue,
 } from "selaws/variant";
 import {
   attempt,
@@ -673,12 +922,10 @@ import {
 } from "selaws/validation";
 
 import {
-  evidence as evidenceCopy,
-  type Evidence as EvidenceCopy,
+  Evidence as EvidenceCopy,
 } from "selaws-copy/evidence";
 import {
-  identity as identityCopy,
-  type Identity as IdentityCopy,
+  Identity as IdentityCopy,
 } from "selaws-copy/identity";
 import type { Option as OptionCopy } from "selaws-copy/option";
 import {
@@ -689,7 +936,6 @@ import {
   payload as variantPayloadCopy,
   unit as variantUnitCopy,
   Variant as VariantCopyFacade,
-  type Variant as VariantCopy,
 } from "selaws-copy/variant";
 import type { Result as ResultCopy } from "selaws-copy/result";
 import type { Validation as ValidationCopy } from "selaws-copy/validation";
@@ -705,18 +951,18 @@ type Equal<A, B> =
 type Expect<T extends true> = T;
 type IsNever<T> = [T] extends [never] ? true : false;
 
-const UserId = identity.shared.string("example.domain/UserId@1");
-type UserId = identity.Value<typeof UserId>;
+const UserId = Identity.shared.string("example.domain/UserId@1");
+type UserId = Identity.Value<typeof UserId>;
 type RootUserId = rootIdentity.Value<typeof UserId>;
 type _UsefulIdentity = Expect<IsNever<UserId> extends false ? true : false>;
 type _RootIdentityNamespace = Expect<Equal<RootUserId, UserId>>;
 type _ArbitraryCallableIsNotIdentityDeclaration = Expect<
-  IsNever<identity.Value<(value: unknown) => string>>
+  IsNever<Identity.Value<(value: unknown) => string>>
 >;
 
-const UserIdCopy = identityCopy.shared.string("example.domain/UserId@1");
-type UserIdCopy = identityCopy.Value<typeof UserIdCopy>;
-type UserIdCopyReadByPrimary = identity.Value<typeof UserIdCopy>;
+const UserIdCopy = IdentityCopy.shared.string("example.domain/UserId@1");
+type UserIdCopy = IdentityCopy.Value<typeof UserIdCopy>;
+type UserIdCopyReadByPrimary = Identity.Value<typeof UserIdCopy>;
 type _CopySharedIdentityProjection = Expect<
   Equal<UserIdCopyReadByPrimary, UserIdCopy>
 >;
@@ -726,13 +972,13 @@ const namedCopyForward: UserIdCopy = userId;
 const namedCopyBackward: UserId = userIdCopy;
 
 type EstablishedUserId = string & {
-  readonly "~selaws.identity:example.domain/UserId@1": true;
+  readonly "~selaws.identity": "example.domain/UserId@1";
 };
 declare const establishedUserId: EstablishedUserId;
 const establishedToSelaws: UserId = establishedUserId;
 const selawsToEstablished: EstablishedUserId = userId;
 
-const OrderId = identity.shared.string("example.domain/OrderId@1");
+const OrderId = Identity.shared.string("example.domain/OrderId@1");
 
 // @ts-expect-error raw carriers do not acquire identity
 const forgedIdentity: UserId = "user_1";
@@ -740,29 +986,29 @@ const forgedIdentity: UserId = "user_1";
 // @ts-expect-error distinct named identities remain distinct
 const wrongIdentity: UserId = OrderId("order_1");
 
-const NonEmpty = evidence.shared.string(
+const NonEmpty = Evidence.shared.string(
   "example.fact/NonEmpty@1",
   (value) => value.length > 0,
 );
-const NonEmptyCopy = evidenceCopy.shared.string(
+const NonEmptyCopy = EvidenceCopy.shared.string(
   "example.fact/NonEmpty@1",
   (value) => value.length > 0,
 );
 const packageAsciiKey: unique symbol = Symbol("Ascii");
-const Ascii = evidence.string(
+const Ascii = Evidence.string(
   packageAsciiKey,
   (value) => [...value].every((character) => character.charCodeAt(0) <= 0x7f),
 );
-type NonEmptyUserId = evidence.Proven<typeof NonEmpty, UserId>;
-type RootNonEmptyUserId = rootEvidence.Proven<typeof NonEmpty, UserId>;
-type NonEmptyUserIdCopy = evidenceCopy.Proven<typeof NonEmptyCopy, UserIdCopy>;
-type NonEmptyCopyReadByPrimary = evidence.Proven<typeof NonEmptyCopy, UserIdCopy>;
+type NonEmptyUserId = UserId & Evidence.Value<typeof NonEmpty>;
+type RootNonEmptyUserId = UserId & rootEvidence.Value<typeof NonEmpty>;
+type NonEmptyUserIdCopy = UserIdCopy & EvidenceCopy.Value<typeof NonEmptyCopy>;
+type NonEmptyCopyReadByPrimary = UserIdCopy & Evidence.Value<typeof NonEmptyCopy>;
 type _CopySharedEvidenceProjection = Expect<
   Equal<NonEmptyCopyReadByPrimary, NonEmptyUserIdCopy>
 >;
 type _RootEvidenceNamespace = Expect<Equal<RootNonEmptyUserId, NonEmptyUserId>>;
 type _ArbitraryCallableIsNotEvidenceDeclaration = Expect<
-  IsNever<evidence.Proven<(value: unknown) => string, string>>
+  IsNever<Evidence.Value<(value: unknown) => string>>
 >;
 declare const proven: NonEmptyUserId;
 declare const provenCopy: NonEmptyUserIdCopy;
@@ -770,10 +1016,10 @@ const evidenceCopyForward: NonEmptyUserIdCopy = proven;
 const evidenceCopyBackward: NonEmptyUserId = provenCopy;
 
 type EstablishedNonEmpty = string & {
-  readonly "~selaws.evidence:example.fact/NonEmpty@1": true;
+  readonly "~selaws.evidence": { readonly "example.fact/NonEmpty@1": true };
 };
 declare const establishedNonEmpty: EstablishedNonEmpty;
-const establishedEvidence: evidence.Proven<typeof NonEmpty, string> =
+const establishedEvidence: Evidence.Value<typeof NonEmpty> =
   establishedNonEmpty;
 
 const checked = NonEmpty(userId);
@@ -782,11 +1028,11 @@ if (checked !== undefined) {
   const ascii = Ascii(checked);
 
   if (ascii !== undefined) {
-    const composedEvidence: evidence.Proven<typeof Ascii, NonEmptyUserId> = ascii;
+    const composedEvidence: NonEmptyUserId & Evidence.Value<typeof Ascii> = ascii;
     const transformed = ascii.trim();
 
     // @ts-expect-error transformations do not preserve established evidence
-    const transformedEvidence: evidence.Proven<typeof NonEmpty, string> =
+    const transformedEvidence: Evidence.Value<typeof NonEmpty> =
       transformed;
 
     void composedEvidence;
@@ -797,10 +1043,12 @@ if (checked !== undefined) {
 }
 
 const sharedIdentityKey: unique symbol = Symbol("SharedIdentity");
-const StrictDomainCopy = identityCopy.string(sharedIdentityKey);
+const StrictDomainCopy = IdentityCopy.string(sharedIdentityKey);
 type StrictA = Identity<string, typeof sharedIdentityKey>;
 type StrictB = IdentityCopy<string, typeof sharedIdentityKey>;
-type StrictCopyReadByPrimary = identity.Value<typeof StrictDomainCopy>;
+const strictDomainFromCopy: Identity.Open<string, typeof sharedIdentityKey> = StrictDomainCopy;
+void strictDomainFromCopy;
+type StrictCopyReadByPrimary = Identity.Value<typeof StrictDomainCopy>;
 type _CopyLocalIdentityProjection = Expect<Equal<StrictCopyReadByPrimary, StrictB>>;
 declare const strictA: StrictA;
 declare const strictB: StrictB;
@@ -808,9 +1056,7 @@ const strictForward: StrictB = strictA;
 const strictBackward: StrictA = strictB;
 
 type EstablishedStrictIdentity = string & {
-  readonly [sharedIdentityKey]: {
-    readonly "~selaws.identity": true;
-  };
+  readonly "~selaws.identity": typeof sharedIdentityKey;
 };
 declare const establishedStrictIdentity: EstablishedStrictIdentity;
 const establishedStrictToSelaws: StrictA = establishedStrictIdentity;
@@ -822,13 +1068,13 @@ type SameTokenEvidence = Evidence<StrictA, typeof sharedIdentityKey>;
 const strictIdentityIsNotEvidence: SameTokenEvidence = strictA;
 
 const sharedFactKey: unique symbol = Symbol("SharedFact");
-const StrictFactCopy = evidenceCopy.string(
+const StrictFactCopy = EvidenceCopy.string(
   sharedFactKey,
   (value) => value.length > 0,
 );
 type ProvenA = Evidence<StrictA, typeof sharedFactKey>;
 type ProvenB = EvidenceCopy<StrictB, typeof sharedFactKey>;
-type StrictFactCopyReadByPrimary = evidence.Proven<typeof StrictFactCopy, StrictA>;
+type StrictFactCopyReadByPrimary = StrictA & Evidence.Value<typeof StrictFactCopy>;
 type _CopyLocalEvidenceProjection = Expect<
   Equal<StrictFactCopyReadByPrimary, ProvenA>
 >;
@@ -838,18 +1084,16 @@ const strictEvidenceForward: ProvenB = strictProvenA;
 const strictEvidenceBackward: ProvenA = strictProvenB;
 
 type EstablishedStrictEvidence = StrictA & {
-  readonly [sharedFactKey]: {
-    readonly "~selaws.evidence": true;
-  };
+  readonly "~selaws.evidence": { readonly [sharedFactKey]: true };
 };
 declare const establishedStrictEvidence: EstablishedStrictEvidence;
 const establishedEvidenceToSelaws: ProvenA = establishedStrictEvidence;
 const selawsEvidenceToEstablished: EstablishedStrictEvidence = strictProvenA;
 
-const Domain = defineIdentity<string>()(sharedIdentityKey, (mint) => ({ mint }));
-const Fact = defineFact<string>()(sharedFactKey, (establish) => ({ establish }));
-const strictValue: StrictA = Domain.mint("value");
-const strictProven: ProvenA = Fact.establish(strictValue);
+const formStrict = Identity.string(sharedIdentityKey);
+const establishStrict = Evidence.string(sharedFactKey, true);
+const strictValue: StrictA = formStrict("value");
+const strictProven: ProvenA = establishStrict(strictValue);
 
 const protocolTransitions = [
   ["pending", "pay", "paid"],
@@ -859,9 +1103,9 @@ const protocolA = defineProtocol(protocolTransitions);
 const rootProtocolA: RootProtocolValue<typeof protocolTransitions> =
   RootProtocol.define(protocolTransitions);
 const protocolCopyValue = ProtocolCopyFacade.define(protocolTransitions);
-type ProtocolState = ProtocolStates<typeof protocolTransitions>;
-type ProtocolLabel = ProtocolLabels<typeof protocolTransitions>;
-type ProtocolPaid = ProtocolNext<typeof protocolTransitions, "pending", "pay">;
+type ProtocolState = (typeof protocolA.states.values)[number];
+type ProtocolLabel = (typeof protocolA.labels.values)[number];
+type ProtocolPaid = Protocol.Targets<typeof protocolA, "pending", "pay">[number];
 const protocolState: ProtocolState = "pending";
 const protocolLabel: ProtocolLabel = "pay";
 const protocolPaid: ProtocolPaid = "paid";
@@ -928,18 +1172,14 @@ const PackageMessage = Variant.shared("example.variant/PackageMessage@1", [
   ["text", variantPayload<string>()],
 ]);
 type PackageMessage = Variant.Value<typeof PackageMessage>;
-type PackageMessageAlias = VariantValue<typeof PackageMessage>;
 type PackageTextCase = Variant.Case<PackageMessage, "text">;
 type RootPackageMessage = RootVariant.Value<typeof PackageMessage>;
-type RootPackageMessageAlias = RootVariantValue<typeof PackageMessage>;
 type RootPackageTextCase = RootVariant.Case<PackageMessage, "text">;
 type _PackageCasePayload = Expect<Equal<PackageTextCase["value"], string>>;
 type _RootPackageCase = Expect<Equal<RootPackageTextCase, PackageTextCase>>;
 // @ts-expect-error Variant.Case accepts only names in the closed family
 type MissingPackageCase = Variant.Case<PackageMessage, "missing">;
-type _VariantNamespace = Expect<Equal<PackageMessageAlias, PackageMessage>>;
 type _RootVariantNamespace = Expect<Equal<RootPackageMessage, PackageMessage>>;
-type _RootVariantAlias = Expect<Equal<RootPackageMessageAlias, PackageMessage>>;
 
 type PackageFakeFamily = {
   readonly make: {
@@ -955,11 +1195,7 @@ const PackageMessageCopy = VariantCopyFacade.shared("example.variant/PackageMess
   ["text", variantPayloadCopy<string>()],
 ]);
 type PackageMessageCopy = VariantCopyFacade.Value<typeof PackageMessageCopy>;
-type PackageMessageCopyAlias = VariantCopy<typeof PackageMessageCopy>;
 type PackageMessageCopyReadByPrimary = Variant.Value<typeof PackageMessageCopy>;
-type _CopyVariantNamespace = Expect<
-  Equal<PackageMessageCopyAlias, PackageMessageCopy>
->;
 type _CopyVariantProjection = Expect<
   Equal<PackageMessageCopyReadByPrimary, PackageMessageCopy>
 >;
@@ -986,10 +1222,10 @@ const packageStaleHandlers = {
 };
 // @ts-expect-error Variant match rejects undeclared handler keys on prebuilt objects
 PackageMessage.match(packageMessage, packageStaleHandlers);
-// @ts-expect-error Variant match rejects undeclared handler keys inline
 PackageMessage.match(packageMessage, {
   none: () => 0,
   text: (value) => value.length,
+  // @ts-expect-error Variant match rejects undeclared handler keys inline
   extra: () => 1,
 });
 const reorderedCopyForward: PackageMessageCopyReordered = packageMessage;
@@ -1039,10 +1275,10 @@ const packageMutableCaseList: [readonly ["a", typeof variantUnit]] = [
 // @ts-expect-error mutable outer case tuples can be widened and changed before definition
 defineVariant(Symbol("PackageMutableCaseList"), packageMutableCaseList);
 
-interface PackageConsPayload<T> {
+type PackageConsPayload<T> = {
   readonly head: T;
   readonly tail: Variant.Value<ReturnType<typeof PackageList<T>>>;
-}
+};
 
 const packageListKey: unique symbol = Symbol("PackageList");
 const PackageList = <T>() =>
@@ -1066,11 +1302,10 @@ const PackageOverloadedCase = defineVariant(packageOverloadedCaseKey, [
   ["value", variantPayload<number>()],
 ]);
 
-function packageOverloadedHandler(value: number): number;
-function packageOverloadedHandler(value: string): string;
-function packageOverloadedHandler(value: number | string): number | string {
-  return value;
-}
+declare const packageOverloadedHandler: {
+  (value: number): number;
+  (value: string): string;
+};
 
 const packageOverloadedMatch = PackageOverloadedCase.match(
   PackageOverloadedCase.make.value(1),
@@ -1112,8 +1347,8 @@ const packageGenericOption = Option.match(Option.some(1 as number), {
   some: packageGenericIdentity,
   none: () => false as const,
 });
-type _PackageGenericOptionWidensSafely = Expect<
-  Equal<typeof packageGenericOption, unknown>
+type _PackageGenericOption = Expect<
+  Equal<typeof packageGenericOption, number | false>
 >;
 
 declare const packageGenericOverloadedHandler: {
@@ -1124,16 +1359,14 @@ const packageGenericVariant = PackageOverloadedCase.match(
   PackageOverloadedCase.make.value(1),
   { value: packageGenericOverloadedHandler },
 );
-type _PackageGenericVariantWidensSafely = Expect<
-  Equal<typeof packageGenericVariant, unknown>
+type _PackageGenericVariant = Expect<
+  Equal<typeof packageGenericVariant, number | "generic">
 >;
 
-function packageReceiverRequired(
+declare const packageReceiverRequired: (
   this: { readonly owner: "Match" },
   value: number,
-): number {
-  return value;
-}
+) => number;
 
 Option.match(Option.some(1), {
   // @ts-expect-error Match handlers cannot require a callback receiver
@@ -1163,7 +1396,7 @@ const MixedPackageMessage = Variant.define(mixedPackageMessageKey, [
   ["none", variantUnitCopy],
   ["text", variantPayloadCopy<string>()],
 ]);
-type MixedPackageMessage = VariantValue<typeof MixedPackageMessage>;
+type MixedPackageMessage = Variant.Value<typeof MixedPackageMessage>;
 const mixedPackageMessage: MixedPackageMessage = MixedPackageMessage.make.text("mixed");
 
 const sharedVariantKey: unique symbol = Symbol("SharedVariant");
@@ -1175,8 +1408,8 @@ const StrictVariantB = VariantCopyFacade.define(sharedVariantKey, [
   ["none", variantUnitCopy],
   ["text", variantPayloadCopy<string>()],
 ]);
-type StrictVariantA = VariantValue<typeof StrictVariantA>;
-type StrictVariantB = VariantCopy<typeof StrictVariantB>;
+type StrictVariantA = Variant.Value<typeof StrictVariantA>;
+type StrictVariantB = VariantCopyFacade.Value<typeof StrictVariantB>;
 type StrictVariantBReadByPrimary = Variant.Value<typeof StrictVariantB>;
 type _CopyLocalVariantProjection = Expect<
   Equal<StrictVariantBReadByPrimary, StrictVariantB>
@@ -1218,31 +1451,28 @@ const rootCapturedAsync = RootResult.attemptAsync(async () => 1, String);
 type _RootCapturedAsync = Expect<
   Equal<typeof rootCapturedAsync, Promise<ResultValue<number, string>>>
 >;
-const rootUnwrapped = RootResult.orThrow(rootResult, () => new Error("unused"));
-type _RootOrThrow = Expect<Equal<typeof rootUnwrapped, number>>;
+const rootUnwrapped = RootResult.unwrapOrElse(rootResult, () => {
+  throw new Error("unused");
+});
+type _RootUnwrapped = Expect<Equal<typeof rootUnwrapped, number>>;
 
 const packageMutableOptionTuple: [OptionValue<number>] = [some(1)];
-// @ts-expect-error finite positional tuples must be readonly at the all boundary
-RootOption.all(packageMutableOptionTuple);
-
+const packageMutableOptionAll: RootOptionValue<readonly [number]> =
+  RootOption.all(packageMutableOptionTuple);
 const packageMutableValidationTuple: [ValidationValue<number, never>] = [valid(1)];
-// @ts-expect-error finite positional tuples must be readonly at the all boundary
-RootValidation.all(packageMutableValidationTuple);
-
+const packageMutableValidationAll: RootValidationValue<readonly [number], never> =
+  RootValidation.all(packageMutableValidationTuple);
 const packageMutableResultTuple: [ResultValue<number, never>] = [ok(1)];
-// @ts-expect-error finite positional tuples must be readonly at the all boundary
-RootResult.all(packageMutableResultTuple);
+const packageMutableResultAll: RootResultValue<readonly [number], never> =
+  RootResult.all(packageMutableResultTuple);
+void packageMutableOptionAll;
+void packageMutableValidationAll;
+void packageMutableResultAll;
 
-declare const packageBroadOptions: OptionValue<number>[];
-// @ts-expect-error mutable arrays can be widened and changed before the all boundary
-RootOption.all(packageBroadOptions);
 declare const packageReadonlyBroadOptions: readonly OptionValue<number>[];
 const packageBroadOptionList: RootOptionValue<readonly number[]> =
   RootOption.all(packageReadonlyBroadOptions);
 
-declare const packageBroadValidations: ValidationValue<number, "issue">[];
-// @ts-expect-error mutable arrays can be widened and changed before the all boundary
-RootValidation.all(packageBroadValidations);
 declare const packageReadonlyBroadValidations: readonly ValidationValue<
   number,
   "issue"
@@ -1250,9 +1480,6 @@ declare const packageReadonlyBroadValidations: readonly ValidationValue<
 const packageBroadValidationList: RootValidationValue<readonly number[], "issue"> =
   RootValidation.all(packageReadonlyBroadValidations);
 
-declare const packageBroadResults: ResultValue<number, "issue">[];
-// @ts-expect-error mutable arrays can be widened and changed before the all boundary
-RootResult.all(packageBroadResults);
 declare const packageReadonlyBroadResults: readonly ResultValue<number, "issue">[];
 const packageBroadResultList: RootResultValue<readonly number[], "issue"> =
   RootResult.all(packageReadonlyBroadResults);
@@ -1272,9 +1499,8 @@ const capturedNonCallableThenExpected: ResultValue<
 // @ts-expect-error synchronous capture rejects broad Function-typed then returns
 attempt(() => broadCallableThen, String);
 
-function captureGeneric<T extends string>(value: T): ResultValue<T, string> {
-  return attempt(() => value, String);
-}
+const captureGeneric = <T extends string>(value: T): ResultValue<T, string> =>
+  attempt(() => value, String);
 
 const genericCaptured: ResultValue<"literal", string> =
   captureGeneric("literal" as const);
@@ -1336,10 +1562,8 @@ import { map } from "selaws";
 import { Match as RootMatch } from "selaws";
 // @ts-expect-error Match is a shared law, not a package subpath
 import type { Match as MatchSubpath } from "selaws/match";
-// @ts-expect-error internal Result modules are not public package subpaths
-import type { Result as ResultCoreSubpath } from "selaws/result/core";
-// @ts-expect-error generic Protocol helpers stay on the focused owner surface
-import type { Next as RootProtocolNext } from "selaws";
+// @ts-expect-error unexported Result subpaths are not public package subpaths
+import type { Result as ResultDistSubpath } from "selaws/dist/result.js";
 
 void rootIdentity;
 void rootEvidence;
@@ -1398,7 +1622,7 @@ void validationBackward;
 void map;
 void RootMatch;
 void (null as unknown as MatchSubpath);
-void (null as unknown as ResultCoreSubpath);
+void (null as unknown as ResultDistSubpath);
 `,
   );
 
@@ -1406,8 +1630,8 @@ void (null as unknown as ResultCoreSubpath);
     join(consumer, "runtime.mjs"),
     `import assert from "node:assert/strict";
 import * as root from "selaws";
-import { defineFact, evidence } from "selaws/evidence";
-import { defineIdentity, identity } from "selaws/identity";
+import { Evidence } from "selaws/evidence";
+import { Identity } from "selaws/identity";
 import { Option } from "selaws/option";
 import { Protocol } from "selaws/protocol";
 import { Variant } from "selaws/variant";
@@ -1418,12 +1642,12 @@ import { Validation } from "selaws/validation";
 
 assert.deepEqual(
   Object.keys(root).sort(),
-  ["Option", "Protocol", "Result", "Validation", "Variant", "Vocabulary", "evidence", "identity"],
+  ["Evidence", "Identity", "Option", "Protocol", "Result", "Validation", "Variant", "Vocabulary"],
 );
 
 const expectedFocusedSurfaces = new Map([
-  ["selaws/identity", ["defineIdentity", "identity"]],
-  ["selaws/evidence", ["defineFact", "evidence"]],
+  ["selaws/identity", ["Identity"]],
+  ["selaws/evidence", ["Evidence"]],
   ["selaws/protocol", ["Protocol", "define"]],
   ["selaws/variant", ["Variant", "define", "payload", "shared", "structural", "unit"]],
   ["selaws/vocabulary", ["Vocabulary", "define"]],
@@ -1437,15 +1661,11 @@ const expectedFocusedSurfaces = new Map([
       "flatten",
       "fromNullable",
       "fromUndefined",
-      "isNone",
-      "isSome",
       "map",
       "match",
       "none",
       "orElse",
       "some",
-      "toNullable",
-      "toUndefined",
       "unwrapOr",
       "unwrapOrElse",
     ],
@@ -1458,8 +1678,6 @@ const expectedFocusedSurfaces = new Map([
       "fromOption",
       "fromResult",
       "invalid",
-      "isInvalid",
-      "isValid",
       "map",
       "mapIssue",
       "match",
@@ -1481,14 +1699,11 @@ const expectedFocusedSurfaces = new Map([
       "flatten",
       "fromOption",
       "fromValidation",
-      "isErr",
-      "isOk",
       "map",
       "mapError",
       "match",
       "ok",
       "orElse",
-      "orThrow",
       "unwrapOr",
       "unwrapOrElse",
     ],
@@ -1501,8 +1716,8 @@ for (const [specifier, expected] of expectedFocusedSurfaces) {
 }
 
 const expectedFacadeSurfaces = new Map([
-  [identity, ["bigint", "boolean", "define", "number", "shared", "string", "symbol"]],
-  [evidence, ["bigint", "boolean", "define", "number", "shared", "string", "symbol"]],
+  [Identity, ["bigint", "boolean", "number", "shared", "string", "symbol"]],
+  [Evidence, ["bigint", "boolean", "number", "shared", "string", "symbol"]],
   [Protocol, ["define"]],
   [Variant, ["define", "payload", "shared", "structural", "unit"]],
   [Vocabulary, ["define"]],
@@ -1531,16 +1746,16 @@ for (const [facade, expected] of expectedFacadeSurfaces) {
 }
 
 assert.deepEqual(
-  Object.keys(identity.shared).sort(),
+  Object.keys(Identity.shared).sort(),
   ["bigint", "boolean", "number", "string", "symbol"],
 );
 assert.deepEqual(
-  Object.keys(evidence.shared).sort(),
+  Object.keys(Evidence.shared).sort(),
   ["bigint", "boolean", "number", "string", "symbol"],
 );
 
-assert.strictEqual(root.identity, identity);
-assert.strictEqual(root.evidence, evidence);
+assert.strictEqual(root.Identity, Identity);
+assert.strictEqual(root.Evidence, Evidence);
 assert.strictEqual(root.Option, Option);
 assert.strictEqual(root.Protocol, Protocol);
 assert.strictEqual(root.Variant, Variant);
@@ -1567,63 +1782,34 @@ assert.strictEqual(root.Result, Result);
 assert.strictEqual(root.Validation, Validation);
 
 assert.throws(
-  () => identity.string("example.domain/Wrong@1"),
+  () => Identity.string("example.domain/Wrong@1"),
   /symbol token/,
 );
 assert.throws(
-  () => identity.shared.string(Symbol("Wrong")),
+  () => Identity.shared.string(Symbol("Wrong")),
   /string contract/,
 );
 assert.throws(
-  () => evidence.string("example.fact/Wrong@1", () => true),
+  () => Evidence.string("example.fact/Wrong@1", () => true),
   /symbol token/,
 );
 
-let identityBuilds = 0;
 assert.throws(
-  () =>
-    defineIdentity()("not-a-symbol", () => {
-      identityBuilds += 1;
-      return {};
-    }),
-  /symbol token/,
-);
-assert.equal(identityBuilds, 0);
-
-let evidenceBuilds = 0;
-assert.throws(
-  () =>
-    defineFact()("not-a-symbol", () => {
-      evidenceBuilds += 1;
-      return {};
-    }),
-  /symbol token/,
-);
-assert.equal(evidenceBuilds, 0);
-
-assert.throws(
-  () => defineIdentity()(Symbol("Identity"), null),
-  /builders must be functions/,
+  () => Identity.string(Symbol("Identity"), undefined),
+  /predicates must be functions/,
 );
 assert.throws(
-  () => defineFact()(Symbol("Evidence"), null),
-  /builders must be functions/,
+  () => Evidence.string(Symbol("Evidence")),
+  /predicates must be functions/,
 );
 
-const LowLevelIdentity = defineIdentity()(Symbol("LowLevelIdentity"), (mint) => ({
-  mint,
-}));
-const LowLevelEvidence = defineFact()(Symbol("LowLevelEvidence"), (establish) => ({
-  establish,
-}));
-
-for (const value of ["value", 1, 1n, true, Symbol("value")]) {
-  assert.strictEqual(LowLevelIdentity.mint(value), value);
-  assert.strictEqual(LowLevelEvidence.establish(value), value);
-}
-for (const value of [{}, [], () => 1, null, undefined]) {
-  assert.throws(() => LowLevelIdentity.mint(value), /must be scalars/);
-  assert.throws(() => LowLevelEvidence.establish(value), /must be scalars/);
+const formText = Identity.string(Symbol("Text"));
+const establishText = Evidence.string(Symbol("TextFact"), true);
+assert.strictEqual(formText("value"), "value");
+assert.strictEqual(establishText("value"), "value");
+for (const value of [1, 1n, true, Symbol("value"), {}, [], () => 1, null, undefined]) {
+  assert.throws(() => formText(value), /must be a string/);
+  assert.throws(() => establishText(value), /must be a string/);
 }
 
 assert.throws(
@@ -1633,23 +1819,23 @@ assert.throws(
 
 const symbolValue = Symbol("runtime");
 const scalarCases = [
-  [identity.string(Symbol("RuntimeString")), "value"],
-  [identity.number(Symbol("RuntimeNumber")), 1],
-  [identity.bigint(Symbol("RuntimeBigint")), 1n],
-  [identity.boolean(Symbol("RuntimeBoolean")), true],
-  [identity.symbol(Symbol("RuntimeSymbol")), symbolValue],
+  [Identity.string(Symbol("RuntimeString")), "value"],
+  [Identity.number(Symbol("RuntimeNumber")), 1],
+  [Identity.bigint(Symbol("RuntimeBigint")), 1n],
+  [Identity.boolean(Symbol("RuntimeBoolean")), true],
+  [Identity.symbol(Symbol("RuntimeSymbol")), symbolValue],
 ];
 
 for (const [domain, value] of scalarCases) {
   assert.equal(Object.is(domain(value), value), true);
 }
 
-const UserId = identity.string(Symbol("UserId"));
+const UserId = Identity.string(Symbol("UserId"));
 const raw = "user_1";
 assert.equal(Object.is(UserId(raw), raw), true);
 assert.equal(Object.hasOwn(UserId, "~selaws.identity.declaration"), false);
 
-const NonEmpty = evidence.string(Symbol("NonEmpty"), (value) => value.length > 0);
+const NonEmpty = Evidence.string(Symbol("NonEmpty"), (value) => value.length > 0);
 assert.equal(NonEmpty(raw), raw);
 assert.equal(NonEmpty(""), undefined);
 assert.equal(Object.hasOwn(NonEmpty, "~selaws.evidence.declaration"), false);
@@ -1660,17 +1846,21 @@ const runtimeProtocol = Protocol.define([
 ]);
 assert.equal(runtimeProtocol.allows("pending", "pay", "paid"), true);
 assert.equal(runtimeProtocol.allows("pending", "pay", "cancelled"), false);
-assert.deepEqual(runtimeProtocol.states, ["pending", "paid", "cancelled"]);
-assert.deepEqual(runtimeProtocol.labels, ["pay", "cancel"]);
+assert.deepEqual(runtimeProtocol.states.values, ["pending", "paid", "cancelled"]);
+assert.equal(runtimeProtocol.states.has("paid"), true);
+assert.equal(runtimeProtocol.states.has("pay"), false);
+assert.deepEqual(runtimeProtocol.labels.values, ["pay", "cancel"]);
 assert.deepEqual(runtimeProtocol.targets("pending", "pay"), ["paid"]);
-assert.equal(Object.isFrozen(runtimeProtocol.states), true);
+assert.equal(Object.isFrozen(runtimeProtocol.states.values), true);
 
 const runtimeVariant = Variant.define(Symbol("RuntimeVariant"), [
   ["empty", Variant.unit],
   ["value", Variant.payload()],
 ]);
-assert.deepEqual(runtimeVariant.tags, ["empty", "value"]);
-assert.equal(Object.isFrozen(runtimeVariant.tags), true);
+assert.deepEqual(runtimeVariant.tags.values, ["empty", "value"]);
+assert.equal(Object.isFrozen(runtimeVariant.tags.values), true);
+assert.equal(runtimeVariant.tags.has("empty"), true);
+assert.equal(runtimeVariant.tags.has("missing"), false);
 assert.deepEqual(runtimeVariant.make.empty(), { tag: "empty" });
 assert.deepEqual(runtimeVariant.make.value(1), { tag: "value", value: 1 });
 assert.equal(
@@ -1726,11 +1916,7 @@ assert.throws(
         return "mapped";
       },
     ),
-  (caught) =>
-    caught instanceof TypeError &&
-    caught.message ===
-      "attempt() could not establish synchronous completion because reading the returned value's then property threw." &&
-    caught.cause === packageThenFailure,
+  (caught) => caught === packageThenFailure,
 );
 assert.equal(packageThenReads, 1);
 assert.equal(packageMapperCalls, 0);
@@ -1833,26 +2019,15 @@ for (const [name, invoke, selectedKey] of [
   const inherited = Object.create({
     [selectedKey]: () => "inherited",
   });
-  assert.throws(
-    () => invoke(inherited),
-    /own data function/,
-    "inherited selected handler",
-  );
+  assert.equal(invoke(inherited), "inherited", name + " inherited handler");
 
-  let getterCalls = 0;
-  const accessor = {};
-  Object.defineProperty(accessor, selectedKey, {
-    get() {
-      getterCalls += 1;
+  const accessor = {
+    get [selectedKey]() {
       return () => "accessor";
     },
-  });
-  assert.throws(
-    () => invoke(accessor),
-    /own data function/,
-    "accessor selected handler",
-  );
-  assert.equal(getterCalls, 0);
+  };
+  assert.equal(invoke(accessor), "accessor", name + " accessor handler");
+  assert.throws(() => invoke({}), TypeError, name + " missing handler");
 }
 
 const protoMatchKey = Symbol("ProtoMatch");
@@ -1865,10 +2040,9 @@ const plainProtoHandlers = {
   __proto__: () => "prototype-setter",
   ready: () => "ready",
 };
-assert.equal(Object.hasOwn(plainProtoHandlers, "__proto__"), false);
-assert.throws(
-  () => ProtoMatch.match(makeProto(), plainProtoHandlers),
-  /own data function/,
+assert.equal(
+  ProtoMatch.match(makeProto(), plainProtoHandlers),
+  "prototype-setter",
 );
 assert.equal(
   ProtoMatch.match(makeProto(), {
@@ -1888,7 +2062,7 @@ assert.strictEqual(
 );
 
 for (const internalSpecifier of [
-  "selaws/result/core",
+  "selaws/dist/result.js",
   "selaws/internal/scalar",
   "selaws/match",
 ]) {
@@ -1928,7 +2102,10 @@ for (const internalSpecifier of [
         exact,
       ]);
       const emitted = readFileSync(join(consumer, "emitted", "domain.d.ts"), "utf8");
-      assert.doesNotMatch(emitted, /node_modules|selaws\/dist\/|selaws\/result\/core/u);
+      assert.doesNotMatch(emitted, /node_modules|selaws\/dist\/|selaws\/internal\//u);
+      const borrowed = readFileSync(join(consumer, "emitted", "borrower.d.ts"), "utf8");
+      assert.doesNotMatch(borrowed, /node_modules|selaws\/dist\/|selaws\/internal\//u);
+      assert.match(borrowed, /sameUser: \(user: User\) => User;/u);
       run("pnpm", [
         `--package=typescript@${version}`,
         "dlx",

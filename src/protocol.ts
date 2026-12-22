@@ -1,30 +1,18 @@
 import type { IsAny, SelawsTypeError } from "./internal/diagnostic.js";
-import {
-  type IsMutableArray,
-  type IsUnion,
-  isScalar,
-  type Scalar,
-  type SingleScalar,
+import type {
+  IsMutableArray,
+  IsUnion,
+  RawScalar,
+  ScalarKey,
+  SingleScalar,
 } from "./internal/scalar.js";
+import { Vocabulary } from "./vocabulary.js";
 
-/** Scalar identifiers used as Protocol states. */
-export type State = Scalar;
-
-/** Scalar identifiers used to distinguish transitions. */
-export type Label = Scalar;
-
-/** One admissible labeled transition. */
-export type Transition<
-  From extends State = State,
-  Via extends Label = Label,
-  To extends State = State,
-> = readonly [from: From, label: Via, to: To];
-
-type InvalidTransitionEntry<Transitions extends readonly Transition[]> = {
+type InvalidTransitionEntry<Transitions extends readonly Protocol.Transition[]> = {
   [Index in keyof Transitions]: Transitions[Index] extends readonly [
-    infer From extends State,
-    infer Via extends Label,
-    infer To extends State,
+    infer From extends RawScalar,
+    infer Via extends RawScalar,
+    infer To extends RawScalar,
   ]
     ? [SingleScalar<From>] extends [never]
       ? Index
@@ -36,99 +24,140 @@ type InvalidTransitionEntry<Transitions extends readonly Transition[]> = {
     : Index;
 }[number];
 
+type TransitionKey<One> = One extends readonly [infer From, infer Via, infer To]
+  ? `${ScalarKey<From>}|${ScalarKey<Via>}|${ScalarKey<To>}`
+  : never;
+
+type TransitionPositions<Transitions extends readonly Protocol.Transition[]> = {
+  [Index in keyof Transitions as Index extends `${number}`
+    ? TransitionKey<Transitions[Index]>
+    : never]: Index;
+};
+
+// Keys may collide when a string contains the separator, so a shared key only
+// selects the positions whose triples are then compared exactly.
+type DuplicateTransition<
+  Transitions extends readonly Protocol.Transition[],
+  Positions extends Readonly<
+    Record<string, unknown>
+  > = TransitionPositions<Transitions>,
+> = {
+  [Index in keyof Transitions]: Index extends `${number}`
+    ? [Positions[TransitionKey<Transitions[Index]>]] extends [Index]
+      ? never
+      : Transitions[Index] extends Transitions[Exclude<
+            Positions[TransitionKey<Transitions[Index]>],
+            Index
+          > &
+            keyof Transitions]
+        ? Index
+        : never
+    : never;
+}[number];
+
 // unknown admits the declaration; never rejects any; SelawsTypeError names the defect.
-type ClosedTransitions<Transitions extends readonly Transition[]> =
+type ClosedTransitions<Transitions extends readonly Protocol.Transition[]> =
   IsAny<Transitions> extends true
     ? never
-    : true extends IsUnion<Transitions>
-      ? SelawsTypeError<"Protocol.define() requires a single exact transition tuple, not a union of relations.">
-      : true extends IsMutableArray<Transitions>
-        ? SelawsTypeError<"Protocol.define() requires a readonly outer tuple (pass a tuple literal or use 'as const').">
-        : true extends IsMutableArray<Transitions[number]>
-          ? SelawsTypeError<"Protocol.define() requires readonly [from, label, to] triples (use 'as const').">
-          : number extends Transitions["length"]
-            ? SelawsTypeError<"Protocol.define() requires a finite tuple of [from, label, to] triples, not an open-length array.">
-            : [InvalidTransitionEntry<Transitions>] extends [never]
-              ? unknown
-              : SelawsTypeError<"Protocol.define() transitions must be [from, label, to] triples of single raw literal strings, numbers, bigints, or booleans (no broad types, unions, symbols, enums, or branded scalars).">;
-
-type ExactTransitions<Transitions extends readonly Transition[]> =
-  unknown extends ClosedTransitions<Transitions> ? Transitions : never;
-
-type TransitionUnion<Transitions extends readonly Transition[]> =
-  ExactTransitions<Transitions>[number];
-
-type SourceOf<One> = One extends readonly [infer From extends State, Label, State]
-  ? From
-  : never;
-
-type LabelOf<One> = One extends readonly [State, infer Via extends Label, State]
-  ? Via
-  : never;
-
-type TargetOf<One> = One extends readonly [State, Label, infer To extends State]
-  ? To
-  : never;
-
-/** All state identifiers that occur in one exact finite relation. */
-export type States<Transitions extends readonly Transition[]> =
-  | SourceOf<TransitionUnion<Transitions>>
-  | TargetOf<TransitionUnion<Transitions>>;
-
-/** All transition labels that occur in one exact finite relation. */
-export type Labels<Transitions extends readonly Transition[]> = LabelOf<
-  TransitionUnion<Transitions>
->;
-
-type NextFrom<One, From extends State, Via extends Label> = One extends readonly [
-  infer Source extends State,
-  infer EdgeLabel extends Label,
-  infer To extends State,
-]
-  ? [Source & From] extends [never]
-    ? never
-    : [EdgeLabel & Via] extends [never]
+    : [Transitions] extends [never]
       ? never
-      : To
+      : true extends IsUnion<Transitions>
+        ? SelawsTypeError<"Protocol.define() requires a single exact transition tuple, not a union of relations.">
+        : true extends IsMutableArray<Transitions>
+          ? SelawsTypeError<"Protocol.define() requires a readonly outer tuple (pass a tuple literal or use 'as const').">
+          : true extends IsMutableArray<Transitions[number]>
+            ? SelawsTypeError<"Protocol.define() requires readonly [from, label, to] triples (use 'as const').">
+            : number extends [...Transitions]["length"]
+              ? SelawsTypeError<"Protocol.define() requires a finite tuple of [from, label, to] triples, not an open-length array or an array with extra properties.">
+              : [InvalidTransitionEntry<Transitions>] extends [never]
+                ? [DuplicateTransition<Transitions>] extends [never]
+                  ? unknown
+                  : SelawsTypeError<"Protocol.define() transitions must be unique under SameValueZero.">
+                : SelawsTypeError<"Protocol.define() transitions must be [from, label, to] triples of single raw literal strings, numbers, bigints, or booleans (no broad types, unions, symbols, enums, or branded scalars).">;
+
+type StatesOf<Transitions extends readonly Protocol.Transition[]> = Transitions[number][
+  | 0
+  | 2];
+
+type LabelsOf<Transitions extends readonly Protocol.Transition[]> =
+  Transitions[number][1];
+
+// Every member occurs at least once; the type leaves order and count open.
+type Listed<T> = [T] extends [never] ? readonly [] : readonly [T, ...T[]];
+
+// A member of the query is found at once; the rest are enums and branded scalars.
+type Asks<Query, Member> = Member extends Query
+  ? true
+  : [Extract<Query, Member>] extends [never]
+    ? false
+    : true;
+
+type NextOf<One, From, Via> = One extends readonly [
+  infer Source,
+  infer EdgeLabel,
+  infer To,
+]
+  ? Asks<From, Source> extends true
+    ? Asks<Via, EdgeLabel> extends true
+      ? To
+      : never
+    : never
   : never;
 
-/** The statically admissible targets in one exact finite relation. */
-export type Next<
-  Transitions extends readonly Transition[],
-  From extends States<Transitions>,
-  Via extends Labels<Transitions>,
-> = NextFrom<TransitionUnion<Transitions>, From, Via>;
-
-type Projection<T> = [T] extends [never] ? readonly [] : readonly [T, ...T[]];
-
-/** Named declaration surface of an exact finite relation. */
-export interface ProtocolRelation<Transitions extends readonly Transition[]> {
-  /** Frozen, deduplicated state identifiers occurring in the relation. */
-  readonly states: Projection<States<Transitions>>;
-  /** Frozen, deduplicated transition labels occurring in the relation. */
-  readonly labels: Projection<Labels<Transitions>>;
-  /** Returns a frozen array of admissible targets for `(from, label)` (possibly empty). */
-  readonly targets: <From extends States<Transitions>, Via extends Labels<Transitions>>(
-    from: From,
-    label: Via,
-  ) => readonly Next<Transitions, From, Via>[];
-  /** Tests whether `(from, label, to)` is declared in this relation (SameValueZero). */
-  readonly allows: <
-    From extends States<Transitions>,
-    Via extends Labels<Transitions>,
-    To extends States<Transitions>,
-  >(
-    from: From,
-    label: Via,
-    to: To,
-  ) => boolean;
-}
+// Only reachable through Protocol.Targets: inlined into a consumer declaration, T and
+// Whole would become one parameter and every query would read as a single one.
+type Several<T, Whole = T> = 0 extends 1 & T
+  ? true
+  : T extends Whole
+    ? [Whole] extends [T]
+      ? false
+      : true
+    : never;
 
 /** Runtime membership and projections of one exact immutable labeled transition relation. */
-export type Protocol<Transitions extends readonly Transition[]> =
-  unknown extends ClosedTransitions<Transitions>
-    ? ProtocolRelation<Transitions>
-    : never;
+export type Protocol<Transitions extends readonly Protocol.Transition[]> = {
+  /** The states occurring in the relation, in order of first occurrence. */
+  readonly states: Vocabulary<Listed<StatesOf<Transitions>>>;
+  /** The labels occurring in the relation, in order of first occurrence. */
+  readonly labels: Vocabulary<Listed<LabelsOf<Transitions>>>;
+  /** Returns the frozen admissible targets for `(from, label)` (possibly empty). */
+  readonly targets: {
+    // On the function, because relations over the same states otherwise look alike once
+    // it is detached. Invariant: a wider relation type would misstate the targets.
+    readonly "~selaws.protocol.transitions"?: (
+      this: void,
+      transitions: Transitions,
+    ) => Transitions;
+    <From extends StatesOf<Transitions>, Via extends LabelsOf<Transitions>>(
+      this: void,
+      from: From,
+      label: Via,
+    ): Protocol.Targets<Protocol<Transitions>, From, Via>;
+  };
+  /** Tests whether `(from, label, to)` is declared in this relation (SameValueZero). */
+  readonly allows: (
+    this: void,
+    from: StatesOf<Transitions>,
+    label: LabelsOf<Transitions>,
+    to: StatesOf<Transitions>,
+  ) => boolean;
+};
+
+type TransitionsOf<Relation> =
+  IsAny<Relation> extends true
+    ? never
+    : Relation extends {
+          readonly targets: {
+            readonly "~selaws.protocol.transitions"?: (
+              this: void,
+              transitions: never,
+            ) => infer Transitions;
+          };
+        }
+      ? Extract<Transitions, readonly Protocol.Transition[]>
+      : never;
+
+const noTargets: readonly RawScalar[] = Object.freeze([]);
 
 /**
  * Defines one exact immutable admissible labeled transition relation from a
@@ -147,79 +176,50 @@ export type Protocol<Transitions extends readonly Transition[]> =
  * OrderProtocol.allows("pending", "pay", "paid"); // true
  * ```
  */
-export const define = <const Transitions extends readonly Transition[]>(
+export const define = <const Transitions extends readonly Protocol.Transition[]>(
   transitions: Transitions & ClosedTransitions<Transitions>,
 ): Protocol<Transitions> => {
   if (!Array.isArray(transitions)) {
     throw new TypeError("Protocol declarations must be arrays.");
   }
 
-  const relation = new Map<State, Map<Label, Set<State>>>();
-  const states = new Set<State>();
-  const allLabels = new Set<Label>();
-  const length = transitions.length;
+  const relation = new Map<RawScalar, Map<RawScalar, readonly RawScalar[]>>();
+  const states = new Set<RawScalar>();
+  const labels = new Set<RawScalar>();
+  const targets = (from: RawScalar, label: RawScalar): readonly RawScalar[] =>
+    relation.get(from)?.get(label) ?? noTargets;
 
-  for (let index = 0; index < length; index += 1) {
-    if (!Object.hasOwn(transitions, index)) {
-      throw new TypeError("Protocol declarations must contain own transition entries.");
-    }
+  for (let index = 0; index < transitions.length; index += 1) {
+    const transition: unknown = transitions[index];
 
-    const transition = transitions[index] as unknown;
-
-    if (
-      !Array.isArray(transition) ||
-      transition.length !== 3 ||
-      !Object.hasOwn(transition, 0) ||
-      !Object.hasOwn(transition, 1) ||
-      !Object.hasOwn(transition, 2)
-    ) {
-      throw new TypeError(
-        "Protocol transitions must be own [from, label, to] triples.",
-      );
+    if (!Array.isArray(transition) || transition.length !== 3) {
+      throw new TypeError("Protocol transitions must be [from, label, to] triples.");
     }
 
     const from = transition[0];
     const label = transition[1];
     const to = transition[2];
+    const known = targets(from, label);
+    const next = new Set<RawScalar>(known).add(to);
 
-    if (!isScalar(from) || !isScalar(label) || !isScalar(to)) {
-      throw new TypeError("Protocol states and labels must be scalar identifiers.");
+    if (next.size === known.length) {
+      throw new TypeError("Protocol transitions must be unique.");
     }
 
-    let labels = relation.get(from);
-
-    if (labels === undefined) {
-      labels = new Map<Label, Set<State>>();
-      relation.set(from, labels);
-    }
-
-    let targets = labels.get(label);
-
-    if (targets === undefined) {
-      targets = new Set<State>();
-      labels.set(label, targets);
-    }
-
-    targets.add(to);
-    states.add(from);
-    states.add(to);
-    allLabels.add(label);
+    const byLabel = relation.get(from) ?? new Map<RawScalar, readonly RawScalar[]>();
+    relation.set(from, byLabel.set(label, Object.freeze([...next])));
+    states.add(from).add(to);
+    labels.add(label);
   }
 
+  // Vocabulary owns which values can be a state or a label.
   return Object.freeze({
-    states: Object.freeze([...states]),
-    labels: Object.freeze([...allLabels]),
-    targets(from: State, label: Label): readonly State[] {
-      return Object.freeze([...(relation.get(from)?.get(label) ?? [])]);
-    },
-    allows<
-      From extends States<Transitions>,
-      Via extends Labels<Transitions>,
-      To extends States<Transitions>,
-    >(from: From, label: Via, to: To): boolean {
-      return relation.get(from)?.get(label)?.has(to) ?? false;
-    },
-  }) as Protocol<Transitions>;
+    states: Vocabulary.define([...states] as never),
+    labels: Vocabulary.define([...labels] as never),
+    targets,
+    allows: (from: RawScalar, label: RawScalar, to: RawScalar): boolean =>
+      targets(from, label).includes(to),
+  }) as unknown as Protocol<Transitions>;
 };
 
 type ProtocolFacade = Readonly<{
@@ -230,3 +230,33 @@ type ProtocolFacade = Readonly<{
 export const Protocol: ProtocolFacade = Object.freeze({
   define,
 });
+
+export namespace Protocol {
+  /** One admissible labeled transition. */
+  export type Transition<
+    From extends RawScalar = RawScalar,
+    Via extends RawScalar = RawScalar,
+    To extends RawScalar = RawScalar,
+  > = readonly [from: From, label: Via, to: To];
+
+  /**
+   * The targets of one query on a defined relation.
+   *
+   * One state and one label list exactly their targets, which are distinct because
+   * transitions are unique. A query over several only knows the union of theirs.
+   */
+  export type Targets<
+    Relation,
+    From extends StatesOf<TransitionsOf<Relation>>,
+    Via extends LabelsOf<TransitionsOf<Relation>>,
+  > = true extends Several<Relation> | Several<From> | Several<Via>
+    ? readonly NextOf<TransitionsOf<Relation>[number], From, Via>[]
+    : [NextOf<TransitionsOf<Relation>[number], From, Via>] extends [never]
+      ? readonly []
+      : true extends Several<NextOf<TransitionsOf<Relation>[number], From, Via>>
+        ? readonly [
+            NextOf<TransitionsOf<Relation>[number], From, Via>,
+            ...NextOf<TransitionsOf<Relation>[number], From, Via>[],
+          ]
+        : readonly [NextOf<TransitionsOf<Relation>[number], From, Via>];
+}

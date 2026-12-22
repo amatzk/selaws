@@ -1,6 +1,12 @@
 /** Immutable scalar carriers that can hold Selaws phantom meaning. */
 export type Scalar = string | number | bigint | boolean | symbol;
 
+/**
+ * Scalars whose literal types can denote exactly one runtime value. Symbol types
+ * cannot: one type may name many symbols and one symbol may have many types.
+ */
+export type RawScalar = string | number | bigint | boolean;
+
 export type Token = string | symbol;
 
 export type IsUnion<T, Whole = T> = T extends Whole
@@ -26,7 +32,11 @@ type RawPropertyKey<Key extends PropertyKey> = Key extends string
     ? `${Key}` extends `${infer NumberValue extends number}`
       ? NumberValue
       : never
-    : Key;
+    : Key extends symbol
+      ? Exclude<keyof Key, keyof symbol> extends never
+        ? Key
+        : never
+      : never;
 
 // An empty record is assignable to broad, patterned, and branded key spaces,
 // but not to one concrete property-key identity.
@@ -41,56 +51,38 @@ export type SinglePropertyKey<Key extends PropertyKey> =
 
 type SingleToken<Key extends Token> = SinglePropertyKey<Key>;
 
-type SingletonSymbolMembers<Key extends symbol> = Key extends unknown
-  ? SingleToken<Key>
-  : never;
-
-export type NarrowSymbolSet<Key extends symbol> = [Key] extends [
-  SingletonSymbolMembers<Key>,
-]
-  ? Key
-  : never;
-
 export type SingleSymbol<Key extends symbol> = SingleToken<Key>;
 export type SingleName<Name extends string> = SingleToken<Name>;
 
 /** One concrete scalar identity rather than a broad or alternative scalar space. */
-export type SingleScalar<Value extends Scalar> = [Value] extends [string]
+export type SingleScalar<Value extends RawScalar> = [Value] extends [string]
   ? SinglePropertyKey<Value & string>
   : [Value] extends [number]
     ? SinglePropertyKey<Value & number>
-    : [Value] extends [symbol]
-      ? never
-      : [Value] extends [bigint]
-        ? SingleName<`${Value & bigint}`> extends never
-          ? never
-          : Value
-        : [Value] extends [boolean]
-          ? [Value] extends [true]
-            ? true extends Value
-              ? Value
-              : never
-            : [Value] extends [false]
-              ? false extends Value
-                ? Value
-                : never
-              : never
-          : never;
+    : [Value] extends [bigint]
+      ? SingleName<`${Value & bigint}`> extends never
+        ? never
+        : `${Value & bigint}` extends `${infer BigIntValue extends bigint}`
+          ? Same<Value, BigIntValue> extends true
+            ? Value
+            : never
+          : never
+      : [Value] extends [boolean]
+        ? Same<Value, true> extends true
+          ? Value
+          : Same<Value, false> extends true
+            ? Value
+            : never
+        : never;
 
-export const isString = (value: unknown): value is string => typeof value === "string";
-
-export const isNumber = (value: unknown): value is number => typeof value === "number";
-
-export const isBigint = (value: unknown): value is bigint => typeof value === "bigint";
-
-export const isBoolean = (value: unknown): value is boolean =>
-  typeof value === "boolean";
-
-export const isSymbol = (value: unknown): value is symbol => typeof value === "symbol";
-
-export const isScalar = (value: unknown): value is Scalar =>
-  isString(value) ||
-  isNumber(value) ||
-  isBigint(value) ||
-  isBoolean(value) ||
-  isSymbol(value);
+// Raw literal types are canonical (`-0` is `0`, `0x1n` is `1n`), so equal keys
+// coincide exactly with SameValueZero-equal scalars.
+export type ScalarKey<Value> = Value extends string
+  ? `s${Value}`
+  : Value extends number
+    ? `n${Value}`
+    : Value extends bigint
+      ? `b${Value}`
+      : Value extends boolean
+        ? `o${Value}`
+        : never;

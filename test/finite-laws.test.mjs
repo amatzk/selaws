@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  evidence,
-  identity,
+  Evidence,
+  Identity,
   Option,
   Protocol,
   Result,
@@ -13,7 +13,7 @@ import {
 } from "../dist/index.js";
 
 // Exhaustive finite models, not a claim of proof for arbitrary JS functions.
-// Equivalence here observes the transparent data, not object reference identity.
+// Equivalence here observes the transparent data, not object reference Identity.
 function* lists(values, length) {
   if (length === 0) {
     yield [];
@@ -148,7 +148,10 @@ test("boundary conversions preserve their specified information, not an invented
     );
   }
   const none = Option.none();
-  assert.equal(Option.toUndefined(Option.some(undefined)), Option.toUndefined(none));
+  assert.equal(
+    Option.unwrapOr(Option.some(undefined), undefined),
+    Option.unwrapOr(none, undefined),
+  );
   assert.notDeepEqual(Option.some(undefined), none);
   for (const value of validations) {
     const converted = Result.fromValidation(value);
@@ -175,13 +178,16 @@ test("every labeled relation over two states and two labels agrees with its edge
   for (let mask = 0; mask < 2 ** triples.length; mask += 1) {
     const edges = triples.filter((_, i) => (mask & (1 << i)) !== 0);
     const p = Protocol.define(edges);
-    const permuted = Protocol.define([...edges].reverse().concat(edges));
+    const permuted = Protocol.define([...edges].reverse());
+    if (edges.length > 0) {
+      assert.throws(() => Protocol.define(edges.concat([edges[0]])), /unique/);
+    }
     assert.deepEqual(
-      [...p.states].sort(),
+      [...p.states.values].sort(),
       states.filter((s) => edges.some(([f, , t]) => f === s || t === s)),
     );
     assert.deepEqual(
-      [...p.labels].sort(),
+      [...p.labels.values].sort(),
       labels.filter((l) => edges.some(([, via]) => via === l)),
     );
     for (const from of states) {
@@ -201,15 +207,14 @@ test("every labeled relation over two states and two labels agrees with its edge
   // Equal vertex/label projections do not determine the edge relation.
   const left = Protocol.define([["a", "x", "b"]]);
   const right = Protocol.define([["b", "x", "a"]]);
-  assert.deepEqual([...left.states].sort(), [...right.states].sort());
-  assert.deepEqual(left.labels, right.labels);
+  assert.deepEqual([...left.states.values].sort(), [...right.states.values].sort());
+  assert.deepEqual(left.labels.values, right.labels.values);
   assert.equal(left.allows("a", "x", "b"), true);
   assert.equal(right.allows("a", "x", "b"), false);
 });
 
 test("finite vocabulary membership and scalar representation use different equality laws", () => {
-  const symbol = Symbol("distinct");
-  const representatives = [-0, NaN, 1, 1n, "1", true, symbol];
+  const representatives = [-0, NaN, 1, 1n, "1", true];
   const probes = [
     ...representatives,
     0,
@@ -225,15 +230,18 @@ test("finite vocabulary membership and scalar representation use different equal
   for (let mask = 0; mask < 2 ** representatives.length; mask += 1) {
     const members = representatives.filter((_, i) => (mask & (1 << i)) !== 0);
     const set = Vocabulary.define(members);
-    assert.deepEqual(set.values, members);
+    assert.deepEqual(
+      set.values,
+      members.map((x) => (x === 0 ? 0 : x)),
+    );
     for (const value of probes)
       assert.equal(
         set.has(value),
         members.some((x) => equal(x, value)),
       );
   }
-  const NumberId = identity.number(Symbol("number"));
-  const NegativeZero = evidence.number(Symbol("negative zero"), (value) =>
+  const NumberId = Identity.number(Symbol("number"));
+  const NegativeZero = Evidence.number(Symbol("negative zero"), (value) =>
     Object.is(value, -0),
   );
   for (const value of [
